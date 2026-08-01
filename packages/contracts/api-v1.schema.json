@@ -57,6 +57,68 @@
         "eventType": { "type": "string", "minLength": 1 }
       }
     },
+    "strategyEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "strategy",
+        "altSupportRowCount",
+        "altSupportOrthologCount",
+        "siteAlignedOrthologCount"
+      ],
+      "properties": {
+        "strategy": { "type": "string", "minLength": 1 },
+        "altSupportRowCount": { "type": "integer", "minimum": 0 },
+        "altSupportOrthologCount": { "type": "integer", "minimum": 0 },
+        "siteAlignedOrthologCount": { "$ref": "#/$defs/nullableCount" }
+      }
+    },
+    "variantAnnotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lookupStatus",
+        "supportRowCount",
+        "supportOrthologCount",
+        "clinvarSignificance",
+        "clinvarReviewStars",
+        "clinvarId",
+        "clinvarScvCount",
+        "clinvarHgvs",
+        "clinvarDisease",
+        "gnomadAf",
+        "gnomadAfSource",
+        "gnomadConsequence"
+      ],
+      "properties": {
+        "lookupStatus": { "type": "string", "minLength": 1 },
+        "supportRowCount": { "type": "integer", "minimum": 0 },
+        "supportOrthologCount": { "type": "integer", "minimum": 0 },
+        "clinvarSignificance": { "type": ["string", "null"] },
+        "clinvarReviewStars": { "$ref": "#/$defs/nullableCount" },
+        "clinvarId": { "type": ["string", "null"] },
+        "clinvarScvCount": { "$ref": "#/$defs/nullableCount" },
+        "clinvarHgvs": { "type": ["string", "null"] },
+        "clinvarDisease": { "type": ["string", "null"] },
+        "gnomadAf": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "gnomadAfSource": { "type": ["string", "null"] },
+        "gnomadConsequence": { "type": ["string", "null"] }
+      }
+    },
+    "variantContextEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variantKey", "geneId", "annotation", "strategies"],
+      "properties": {
+        "variantKey": { "type": "string", "minLength": 1 },
+        "geneId": { "type": "string", "minLength": 1 },
+        "annotation": { "$ref": "#/$defs/variantAnnotation" },
+        "strategies": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/strategyEvidence" }
+        }
+      }
+    },
     "releaseResponse": {
       "type": "object",
       "additionalProperties": false,
@@ -180,6 +242,28 @@
         "genes": {
           "type": "array",
           "items": { "$ref": "#/$defs/gene" }
+        }
+      }
+    },
+    "geneEvidenceResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/variantContextEvidence" }
+        }
+      }
+    },
+    "variantEvidenceResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/variantContextEvidence" }
         }
       }
     },

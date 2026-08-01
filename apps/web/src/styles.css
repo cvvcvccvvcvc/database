@@ -822,6 +822,39 @@ tbody tr:hover {
   overflow-wrap: anywhere;
 }
 
+.strategy-list {
+  display: inline-block;
+  max-width: 260px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+td small,
+.metadata-grid small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.evidence-section {
+  margin-top: 36px;
+  padding-top: 26px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.evidence-metadata {
+  margin-bottom: 22px;
+}
+
+.evidence-table table {
+  min-width: 680px;
+}
+
 .row-action,
 .icon-button {
   display: inline-grid;

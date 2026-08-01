@@ -117,6 +117,15 @@ def create_source_run(
             "strategies": "minimap2_asm20",
             "support_row_count": "2",
             "support_ortholog_count": "2",
+            "clinvar_sig": "Pathogenic",
+            "clinvar_review_stars": "2",
+            "clinvar_id": "123",
+            "clinvar_scv_count": "4",
+            "clinvar_hgvs": "NC_000001.11:g.100A>G",
+            "clinvar_disease": "Synthetic condition",
+            "gnomad_af": "0.00025",
+            "gnomad_af_source": "joint",
+            "gnomad_csq": "missense_variant",
         },
         {
             "variant_key": "1:100:A>G",
@@ -156,6 +165,7 @@ def create_source_run(
                 "strategy": row["strategies"],
                 "alt_support_row_count": row["support_row_count"],
                 "alt_support_ortholog_count": row["support_ortholog_count"],
+                "site_aligned_ortholog_count": "3",
             }
             for row in annotation_rows
         ],

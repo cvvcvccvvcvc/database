@@ -62,6 +62,16 @@ test("serves the first release, gene, and variant API slice", async (context) =>
   assert.equal(genePayload.pagination.total, 1);
   assert.equal(genePayload.variants[0].variantKey, "17:43050000:A>G");
 
+  const geneEvidenceResponse = await app.inject({
+    method: "GET",
+    url: "/api/v1/genes/672/evidence?limit=10&offset=0",
+  });
+  assert.equal(geneEvidenceResponse.statusCode, 200);
+  const geneEvidencePayload = geneEvidenceResponse.json();
+  assertContract("geneEvidenceResponse", geneEvidencePayload);
+  assert.equal(geneEvidencePayload.items[0].annotation.clinvarSignificance, "Pathogenic");
+  assert.equal(geneEvidencePayload.items[0].strategies[0].strategy, "minimap2_asm20");
+
   const variantResponse = await app.inject({
     method: "GET",
     url: `/api/v1/variants/${encodeURIComponent("17:43050000:A>G")}`,
@@ -71,6 +81,16 @@ test("serves the first release, gene, and variant API slice", async (context) =>
   assertContract("variantDetailResponse", variantPayload);
   assert.equal(variantPayload.variant.position1, 43_050_000);
   assert.equal(variantPayload.genes[0].geneId, "672");
+
+  const variantEvidenceResponse = await app.inject({
+    method: "GET",
+    url: `/api/v1/variants/${encodeURIComponent("17:43050000:A>G")}/evidence`,
+  });
+  assert.equal(variantEvidenceResponse.statusCode, 200);
+  const variantEvidencePayload = variantEvidenceResponse.json();
+  assertContract("variantEvidenceResponse", variantEvidencePayload);
+  assert.equal(variantEvidencePayload.items[0].geneId, "672");
+  assert.equal(variantEvidencePayload.items[0].annotation.gnomadAf, 0.00025);
 });
 
 test("returns stable client errors", async (context) => {

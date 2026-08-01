@@ -27,9 +27,10 @@ data/releases/<release-id>/
 ```
 
 Only tables supported by the source contract are emitted. The current GAPH
-end-to-end output does not preserve exact per-variant supporting taxa, so an
-initial release may omit `taxon_support/` and must declare that capability as
-unavailable. Missing data must not be represented as an empty successful table.
+end-to-end output supplies `annotations/` and `strategy_evidence/`, but does not
+preserve exact per-variant supporting taxa. A release may therefore omit
+`taxon_support/` and must declare that capability as unavailable. Missing data
+must not be represented as an empty successful table.
 
 ## Required Provenance
 

@@ -52,6 +52,38 @@ GENE_VARIANT_COLUMNS = (
     ("chromosome", "VARCHAR"),
     ("tile_id", "BIGINT"),
 )
+ANNOTATION_COLUMNS = (
+    ("variant_key", "VARCHAR"),
+    ("gene_id", "VARCHAR"),
+    ("lookup_status", "VARCHAR"),
+    ("support_row_count", "BIGINT"),
+    ("support_ortholog_count", "BIGINT"),
+    ("clinvar_sig", "VARCHAR"),
+    ("clinvar_revstat", "VARCHAR"),
+    ("clinvar_review_stars", "BIGINT"),
+    ("clinvar_review_stars_status", "VARCHAR"),
+    ("clinvar_id", "VARCHAR"),
+    ("clinvar_allele_id", "VARCHAR"),
+    ("clinvar_scv_count", "BIGINT"),
+    ("clinvar_hgvs", "VARCHAR"),
+    ("clinvar_disease", "VARCHAR"),
+    ("clinvar_variant_type", "VARCHAR"),
+    ("gnomad_af", "DOUBLE"),
+    ("gnomad_af_source", "VARCHAR"),
+    ("gnomad_csq", "VARCHAR"),
+    ("chromosome", "VARCHAR"),
+    ("tile_id", "BIGINT"),
+)
+STRATEGY_EVIDENCE_COLUMNS = (
+    ("variant_key", "VARCHAR"),
+    ("gene_id", "VARCHAR"),
+    ("strategy", "VARCHAR"),
+    ("alt_support_row_count", "BIGINT"),
+    ("alt_support_ortholog_count", "BIGINT"),
+    ("site_aligned_ortholog_count", "BIGINT"),
+    ("chromosome", "VARCHAR"),
+    ("tile_id", "BIGINT"),
+)
 
 
 @dataclass(frozen=True)
@@ -152,6 +184,7 @@ def _build_release(
     try:
         _configure_connection(connection, config, spill_dir)
         _load_source_contexts(connection, run_dir, config.tile_size_bp)
+        _load_strategy_evidence(connection, run_dir)
         _verify_source_contexts(
             connection,
             expected_context_count=expected_context_count,
@@ -163,6 +196,9 @@ def _build_release(
             partial_dir,
             expected_gene_count=expected_gene_count,
             expected_context_count=expected_context_count,
+            expected_strategy_evidence_count=source["counts"][
+                "strategy_evidence_count"
+            ],
             tile_size_bp=config.tile_size_bp,
         )
     finally:
@@ -191,8 +227,8 @@ def _build_release(
             "genes": True,
             "variants": True,
             "gene_variants": True,
-            "strategy_evidence": False,
-            "annotations": False,
+            "strategy_evidence": True,
+            "annotations": True,
             "exact_taxon_support": False,
         },
     }
@@ -233,6 +269,22 @@ def _load_source_contexts(
                 variant_key,
                 gene_id,
                 event_type,
+                lookup_status,
+                try_cast(support_row_count AS BIGINT) AS support_row_count,
+                try_cast(support_ortholog_count AS BIGINT) AS support_ortholog_count,
+                nullif(clinvar_sig, '') AS clinvar_sig,
+                nullif(clinvar_revstat, '') AS clinvar_revstat,
+                try_cast(clinvar_review_stars AS BIGINT) AS clinvar_review_stars,
+                nullif(clinvar_review_stars_status, '') AS clinvar_review_stars_status,
+                nullif(clinvar_id, '') AS clinvar_id,
+                nullif(clinvar_allele_id, '') AS clinvar_allele_id,
+                try_cast(clinvar_scv_count AS BIGINT) AS clinvar_scv_count,
+                nullif(clinvar_hgvs, '') AS clinvar_hgvs,
+                nullif(clinvar_disease, '') AS clinvar_disease,
+                nullif(clinvar_variant_type, '') AS clinvar_variant_type,
+                try_cast(gnomad_af AS DOUBLE) AS gnomad_af,
+                nullif(gnomad_af_source, '') AS gnomad_af_source,
+                nullif(gnomad_csq, '') AS gnomad_csq,
                 regexp_extract(variant_key, {pattern}, 1) AS chromosome,
                 try_cast(
                     regexp_extract(variant_key, {pattern}, 2) AS BIGINT
@@ -250,12 +302,62 @@ def _load_source_contexts(
             variant_key,
             gene_id,
             event_type,
+            lookup_status,
+            support_row_count,
+            support_ortholog_count,
+            clinvar_sig,
+            clinvar_revstat,
+            clinvar_review_stars,
+            clinvar_review_stars_status,
+            clinvar_id,
+            clinvar_allele_id,
+            clinvar_scv_count,
+            clinvar_hgvs,
+            clinvar_disease,
+            clinvar_variant_type,
+            gnomad_af,
+            gnomad_af_source,
+            gnomad_csq,
             key_ref AS ref,
             key_alt AS alt,
             chromosome,
             position1,
             cast(floor((position1 - 1) / {tile_size_bp}) AS BIGINT) AS tile_id
         FROM parsed
+        """
+    )
+
+
+def _load_strategy_evidence(
+    connection: duckdb.DuckDBPyConnection,
+    run_dir: Path,
+) -> None:
+    source = run_dir / "annotation/variant_strategy_support.tsv.gz"
+    if not source.is_file():
+        raise ReleaseBuildError(f"Source strategy evidence table not found: {source}")
+    connection.execute(
+        f"""
+        CREATE TABLE source_strategy_evidence AS
+        SELECT
+            evidence.variant_key,
+            evidence.gene_id,
+            evidence.strategy,
+            try_cast(evidence.alt_support_row_count AS BIGINT)
+                AS alt_support_row_count,
+            try_cast(evidence.alt_support_ortholog_count AS BIGINT)
+                AS alt_support_ortholog_count,
+            try_cast(evidence.site_aligned_ortholog_count AS BIGINT)
+                AS site_aligned_ortholog_count,
+            context.chromosome,
+            context.tile_id
+        FROM read_csv(
+            {_sql_literal(source)},
+            delim = '\t',
+            header = true,
+            all_varchar = true
+        ) AS evidence
+        LEFT JOIN source_contexts AS context
+          USING (variant_key, gene_id)
         """
     )
 
@@ -346,6 +448,8 @@ def _write_partitioned_tables(
 ) -> None:
     variants_dir = partial_dir / "variants"
     gene_variants_dir = partial_dir / "gene_variants"
+    annotations_dir = partial_dir / "annotations"
+    strategy_evidence_dir = partial_dir / "strategy_evidence"
     options = f"""
         FORMAT parquet,
         COMPRESSION zstd,
@@ -376,6 +480,44 @@ def _write_partitioned_tables(
             SELECT
                 variant_key,
                 gene_id,
+                lookup_status,
+                support_row_count,
+                support_ortholog_count,
+                clinvar_sig,
+                clinvar_revstat,
+                clinvar_review_stars,
+                clinvar_review_stars_status,
+                clinvar_id,
+                clinvar_allele_id,
+                clinvar_scv_count,
+                clinvar_hgvs,
+                clinvar_disease,
+                clinvar_variant_type,
+                gnomad_af,
+                gnomad_af_source,
+                gnomad_csq,
+                chromosome,
+                tile_id
+            FROM source_contexts
+            ORDER BY chromosome, tile_id, gene_id, variant_key
+        ) TO {_sql_literal(annotations_dir)} ({options})
+        """
+    )
+    connection.execute(
+        f"""
+        COPY (
+            SELECT *
+            FROM source_strategy_evidence
+            ORDER BY chromosome, tile_id, gene_id, variant_key, strategy
+        ) TO {_sql_literal(strategy_evidence_dir)} ({options})
+        """
+    )
+    connection.execute(
+        f"""
+        COPY (
+            SELECT
+                variant_key,
+                gene_id,
                 chromosome,
                 tile_id
             FROM source_contexts
@@ -391,11 +533,14 @@ def _verify_release_tables(
     *,
     expected_gene_count: int,
     expected_context_count: int,
+    expected_strategy_evidence_count: int | None,
     tile_size_bp: int,
 ) -> list[dict[str, Any]]:
     genes = _parquet_relation(partial_dir / "genes.parquet")
     variants = _parquet_relation(partial_dir / "variants")
     gene_variants = _parquet_relation(partial_dir / "gene_variants")
+    annotations = _parquet_relation(partial_dir / "annotations")
+    strategy_evidence = _parquet_relation(partial_dir / "strategy_evidence")
 
     _require_schema(connection, genes, GENE_COLUMNS, "genes")
     _require_schema(connection, variants, VARIANT_COLUMNS, "variants")
@@ -404,6 +549,13 @@ def _verify_release_tables(
         gene_variants,
         GENE_VARIANT_COLUMNS,
         "gene_variants",
+    )
+    _require_schema(connection, annotations, ANNOTATION_COLUMNS, "annotations")
+    _require_schema(
+        connection,
+        strategy_evidence,
+        STRATEGY_EVIDENCE_COLUMNS,
+        "strategy_evidence",
     )
 
     gene_count, unique_genes, invalid_genes = connection.execute(
@@ -489,6 +641,95 @@ def _verify_release_tables(
             f"missing_variants={missing_variants}, missing_genes={missing_genes}"
         )
 
+    annotation_count, unique_annotations, invalid_annotations = connection.execute(
+        f"""
+        SELECT
+            count(*),
+            count(DISTINCT (variant_key, gene_id)),
+            count(*) FILTER (
+                WHERE lookup_status IS NULL
+                   OR support_row_count IS NULL
+                   OR support_row_count < 0
+                   OR support_ortholog_count IS NULL
+                   OR support_ortholog_count < 0
+                   OR (clinvar_review_stars IS NOT NULL AND clinvar_review_stars < 0)
+                   OR (clinvar_scv_count IS NOT NULL AND clinvar_scv_count < 0)
+                   OR (gnomad_af IS NOT NULL AND (gnomad_af < 0 OR gnomad_af > 1))
+            )
+        FROM {annotations}
+        """
+    ).fetchone()
+    if annotation_count != context_count or unique_annotations != annotation_count:
+        raise ReleaseBuildError(
+            "Annotation release count or uniqueness check failed: "
+            f"rows={annotation_count}, unique={unique_annotations}, "
+            f"expected={context_count}"
+        )
+    if invalid_annotations:
+        raise ReleaseBuildError(
+            f"Annotation release contains {invalid_annotations} invalid rows"
+        )
+
+    evidence_count, unique_evidence, invalid_evidence = connection.execute(
+        f"""
+        SELECT
+            count(*),
+            count(DISTINCT (variant_key, gene_id, strategy)),
+            count(*) FILTER (
+                WHERE variant_key IS NULL
+                   OR gene_id IS NULL
+                   OR strategy IS NULL
+                   OR strategy = ''
+                   OR chromosome IS NULL
+                   OR tile_id IS NULL
+                   OR alt_support_row_count IS NULL
+                   OR alt_support_row_count < 0
+                   OR alt_support_ortholog_count IS NULL
+                   OR alt_support_ortholog_count < 0
+                   OR (
+                       site_aligned_ortholog_count IS NOT NULL
+                       AND site_aligned_ortholog_count < 0
+                   )
+            )
+        FROM {strategy_evidence}
+        """
+    ).fetchone()
+    if expected_strategy_evidence_count is None:
+        raise ReleaseBuildError(
+            "Source manifest does not contain strategy evidence row count"
+        )
+    if evidence_count != expected_strategy_evidence_count or unique_evidence != evidence_count:
+        raise ReleaseBuildError(
+            "Strategy evidence count or uniqueness check failed: "
+            f"rows={evidence_count}, unique={unique_evidence}, "
+            f"expected={expected_strategy_evidence_count}"
+        )
+    if invalid_evidence:
+        raise ReleaseBuildError(
+            f"Strategy evidence release contains {invalid_evidence} invalid rows"
+        )
+
+    orphan_annotations = connection.execute(
+        f"""
+        SELECT count(*)
+        FROM {annotations} AS evidence
+        ANTI JOIN {gene_variants} AS context USING (variant_key, gene_id)
+        """
+    ).fetchone()[0]
+    orphan_strategy_evidence = connection.execute(
+        f"""
+        SELECT count(*)
+        FROM {strategy_evidence} AS evidence
+        ANTI JOIN {gene_variants} AS context USING (variant_key, gene_id)
+        """
+    ).fetchone()[0]
+    if orphan_annotations or orphan_strategy_evidence:
+        raise ReleaseBuildError(
+            "Evidence tables contain orphan contexts: "
+            f"annotations={orphan_annotations}, "
+            f"strategy_evidence={orphan_strategy_evidence}"
+        )
+
     return [
         _table_manifest(
             partial_dir,
@@ -515,6 +756,24 @@ def _verify_release_tables(
             row_count=context_count,
             columns=GENE_VARIANT_COLUMNS,
             primary_key=("variant_key", "gene_id"),
+            partitioning=("chromosome", "tile_id"),
+        ),
+        _table_manifest(
+            partial_dir,
+            name="annotations",
+            relative_path="annotations",
+            row_count=annotation_count,
+            columns=ANNOTATION_COLUMNS,
+            primary_key=("variant_key", "gene_id"),
+            partitioning=("chromosome", "tile_id"),
+        ),
+        _table_manifest(
+            partial_dir,
+            name="strategy_evidence",
+            relative_path="strategy_evidence",
+            row_count=evidence_count,
+            columns=STRATEGY_EVIDENCE_COLUMNS,
+            primary_key=("variant_key", "gene_id", "strategy"),
             partitioning=("chromosome", "tile_id"),
         ),
     ]

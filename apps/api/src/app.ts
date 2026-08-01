@@ -6,7 +6,9 @@ import type {
   ErrorResponse,
   ExploreResponse,
   GeneDetailResponse,
+  GeneEvidenceResponse,
   VariantDetailResponse,
+  VariantEvidenceResponse,
 } from "@gaph-browser/contracts/api";
 
 import { loadRelease } from "./release.js";
@@ -150,6 +152,90 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         variant,
         genes: await repository.getVariantGenes(request.params.variantKey),
       };
+    },
+  );
+
+  app.get<{ Params: GeneParams; Querystring: GeneDetailQuery }>(
+    "/api/v1/genes/:geneId/evidence",
+    {
+      schema: {
+        params: {
+          type: "object",
+          additionalProperties: false,
+          required: ["geneId"],
+          properties: {
+            geneId: { type: "string", minLength: 1, maxLength: 32 },
+          },
+        },
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            limit: { type: "integer", minimum: 1, maximum: 200 },
+            offset: { type: "integer", minimum: 0, maximum: 10_000_000 },
+          },
+        },
+      },
+    },
+    async (request, reply): Promise<GeneEvidenceResponse | ErrorResponse> => {
+      if (!repository.hasEvidence()) {
+        reply.code(404);
+        return errorResponse(
+          "evidence_unavailable",
+          "Evidence is not available in this release",
+        );
+      }
+      const gene = await repository.getGene(request.params.geneId);
+      if (gene === null) {
+        reply.code(404);
+        return errorResponse(
+          "gene_not_found",
+          "Gene was not found in this release",
+        );
+      }
+      return {
+        items: await repository.getGeneEvidence(
+          gene,
+          request.query.limit ?? 50,
+          request.query.offset ?? 0,
+        ),
+      };
+    },
+  );
+
+  app.get<{ Params: VariantParams }>(
+    "/api/v1/variants/:variantKey/evidence",
+    {
+      schema: {
+        params: {
+          type: "object",
+          additionalProperties: false,
+          required: ["variantKey"],
+          properties: {
+            variantKey: { type: "string", minLength: 1, maxLength: 500 },
+          },
+        },
+      },
+    },
+    async (request, reply): Promise<VariantEvidenceResponse | ErrorResponse> => {
+      if (!repository.hasEvidence()) {
+        reply.code(404);
+        return errorResponse(
+          "evidence_unavailable",
+          "Evidence is not available in this release",
+        );
+      }
+      try {
+        return {
+          items: await repository.getVariantEvidence(request.params.variantKey),
+        };
+      } catch (error) {
+        if (error instanceof TypeError) {
+          reply.code(400);
+          return errorResponse("invalid_variant", error.message);
+        }
+        throw error;
+      }
     },
   );
 

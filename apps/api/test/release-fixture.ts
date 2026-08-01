@@ -9,8 +9,12 @@ export async function createTestRelease(parent: string): Promise<string> {
   const release = path.join(parent, RELEASE_ID);
   const variants = path.join(release, "variants");
   const geneVariants = path.join(release, "gene_variants");
+  const annotations = path.join(release, "annotations");
+  const strategyEvidence = path.join(release, "strategy_evidence");
   await mkdir(variants, { recursive: true });
   await mkdir(geneVariants, { recursive: true });
+  await mkdir(annotations, { recursive: true });
+  await mkdir(strategyEvidence, { recursive: true });
 
   const instance = await DuckDBInstance.create(":memory:");
   const connection = await instance.connect();
@@ -80,6 +84,34 @@ export async function createTestRelease(parent: string): Promise<string> {
     );
     await writePartition(
       connection,
+      annotations,
+      "17",
+      8,
+      annotationQuery("17:43050000:A>G", "672", "17", 8, true),
+    );
+    await writePartition(
+      connection,
+      annotations,
+      "6",
+      33,
+      annotationQuery("6:167830000:C>T", "4301", "6", 33, false),
+    );
+    await writePartition(
+      connection,
+      strategyEvidence,
+      "17",
+      8,
+      strategyQuery("17:43050000:A>G", "672", "17", 8),
+    );
+    await writePartition(
+      connection,
+      strategyEvidence,
+      "6",
+      33,
+      strategyQuery("6:167830000:C>T", "4301", "6", 33),
+    );
+    await writePartition(
+      connection,
       geneVariants,
       "6",
       33,
@@ -103,6 +135,14 @@ export async function createTestRelease(parent: string): Promise<string> {
       release,
       "gene_variants",
       "gene_variants",
+      2,
+      2,
+    ),
+    await releaseTable(release, "annotations", "annotations", 2, 2),
+    await releaseTable(
+      release,
+      "strategy_evidence",
+      "strategy_evidence",
       2,
       2,
     ),
@@ -254,11 +294,58 @@ function releaseManifest(tables: Array<Record<string, unknown>>): object {
       genes: true,
       variants: true,
       gene_variants: true,
-      strategy_evidence: false,
-      annotations: false,
+      strategy_evidence: true,
+      annotations: true,
       exact_taxon_support: false,
     },
   };
+}
+
+function annotationQuery(
+  variantKey: string,
+  geneId: string,
+  chromosome: string,
+  tileId: number,
+  clinvar: boolean,
+): string {
+  return `
+    SELECT
+      ${sqlString(variantKey)}::VARCHAR AS variant_key,
+      ${sqlString(geneId)}::VARCHAR AS gene_id,
+      'ok'::VARCHAR AS lookup_status,
+      3::BIGINT AS support_row_count,
+      2::BIGINT AS support_ortholog_count,
+      ${clinvar ? "'Pathogenic'" : "NULL"}::VARCHAR AS clinvar_sig,
+      ${clinvar ? "2" : "NULL"}::BIGINT AS clinvar_review_stars,
+      ${clinvar ? "'12345'" : "NULL"}::VARCHAR AS clinvar_id,
+      ${clinvar ? "4" : "NULL"}::BIGINT AS clinvar_scv_count,
+      ${clinvar ? "'NM_007294.4:c.1A>G'" : "NULL"}::VARCHAR AS clinvar_hgvs,
+      ${clinvar ? "'Hereditary breast cancer'" : "NULL"}::VARCHAR AS clinvar_disease,
+      0.00025::DOUBLE AS gnomad_af,
+      'joint'::VARCHAR AS gnomad_af_source,
+      'missense_variant'::VARCHAR AS gnomad_csq,
+      ${sqlString(chromosome)}::VARCHAR AS chromosome,
+      ${tileId}::BIGINT AS tile_id
+  `;
+}
+
+function strategyQuery(
+  variantKey: string,
+  geneId: string,
+  chromosome: string,
+  tileId: number,
+): string {
+  return `
+    SELECT
+      ${sqlString(variantKey)}::VARCHAR AS variant_key,
+      ${sqlString(geneId)}::VARCHAR AS gene_id,
+      'minimap2_asm20'::VARCHAR AS strategy,
+      3::BIGINT AS alt_support_row_count,
+      2::BIGINT AS alt_support_ortholog_count,
+      5::BIGINT AS site_aligned_ortholog_count,
+      ${sqlString(chromosome)}::VARCHAR AS chromosome,
+      ${tileId}::BIGINT AS tile_id
+  `;
 }
 
 function sqlString(value: string): string {

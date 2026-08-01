@@ -1,8 +1,18 @@
-import type { GeneDetailResponse, Variant } from "@gaph-browser/contracts/api";
+import type {
+  GeneDetailResponse,
+  GeneEvidenceResponse,
+  Variant,
+  VariantContextEvidence,
+} from "@gaph-browser/contracts/api";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { GeneLocus } from "../components/GeneLocus";
+import {
+  ClinVarSummary,
+  GnomadSummary,
+  StrategyNames,
+} from "../components/Evidence";
 import { Pagination } from "../components/Pagination";
 import { ErrorState, LoadingState } from "../components/RequestState";
 import { formatCoordinate, formatInteger, formatLocus } from "../format";
@@ -23,6 +33,11 @@ export function GenePage(): React.JSX.Element {
       ? null
       : `/api/v1/genes/${encodeURIComponent(geneId)}?limit=${limit}&offset=${offset}`;
   const state = useApi<GeneDetailResponse>(path);
+  const evidenceState = useApi<GeneEvidenceResponse>(
+    geneId === ""
+      ? null
+      : `/api/v1/genes/${encodeURIComponent(geneId)}/evidence?limit=${limit}&offset=${offset}`,
+  );
 
   if (state.status === "loading" || state.status === "idle") {
     return <LoadingState label="Loading gene" />;
@@ -73,7 +88,14 @@ export function GenePage(): React.JSX.Element {
           </div>
           <strong>{formatInteger(pagination.total)}</strong>
         </div>
-        <VariantTable variants={variants} />
+        <VariantTable
+          evidence={
+            evidenceState.status === "success"
+              ? (evidenceState.data.items ?? [])
+              : []
+          }
+          variants={variants}
+        />
         <Pagination
           basePath={`/genes/${gene.geneId}`}
           limit={pagination.limit}
@@ -85,10 +107,19 @@ export function GenePage(): React.JSX.Element {
   );
 }
 
-function VariantTable({ variants }: { variants: Variant[] }): React.JSX.Element {
+function VariantTable({
+  variants,
+  evidence,
+}: {
+  variants: Variant[];
+  evidence: VariantContextEvidence[];
+}): React.JSX.Element {
   if (variants.length === 0) {
     return <div className="empty-table">No variants on this page</div>;
   }
+  const evidenceByVariant = new Map(
+    evidence.map((item) => [item.variantKey, item]),
+  );
   return (
     <div className="table-scroll">
       <table>
@@ -98,20 +129,38 @@ function VariantTable({ variants }: { variants: Variant[] }): React.JSX.Element 
             <th>REF</th>
             <th>ALT</th>
             <th>Event</th>
-            <th>Variant key</th>
+            <th>Strategies</th>
+            <th>Orthologs</th>
+            <th>ClinVar</th>
+            <th>gnomAD AF</th>
             <th aria-label="Open variant" />
           </tr>
         </thead>
         <tbody>
-          {variants.map((variant) => (
-            <tr key={variant.variantKey}>
+          {variants.map((variant) => {
+            const item = evidenceByVariant.get(variant.variantKey);
+            return (
+              <tr key={variant.variantKey}>
               <td className="mono">{formatCoordinate(variant.position1)}</td>
               <td className="allele-ref mono">{variant.ref}</td>
               <td className="allele-alt mono">{variant.alt}</td>
               <td>
                 <EventType value={variant.eventType} />
               </td>
-              <td className="mono variant-key-cell">{variant.variantKey}</td>
+              <td>
+                {item === undefined ? "-" : <StrategyNames strategies={item.strategies} />}
+              </td>
+              <td>
+                {item === undefined
+                  ? "-"
+                  : formatInteger(item.annotation.supportOrthologCount)}
+              </td>
+              <td>
+                {item === undefined ? "-" : <ClinVarSummary annotation={item.annotation} />}
+              </td>
+              <td className="mono">
+                {item === undefined ? "-" : <GnomadSummary annotation={item.annotation} />}
+              </td>
               <td>
                 <Link
                   aria-label={`Open variant ${variant.variantKey}`}
@@ -122,8 +171,9 @@ function VariantTable({ variants }: { variants: Variant[] }): React.JSX.Element 
                   <ArrowUpRight aria-hidden="true" size={17} />
                 </Link>
               </td>
-            </tr>
-          ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

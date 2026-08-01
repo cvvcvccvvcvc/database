@@ -2,9 +2,11 @@ import type {
   ExploreResponse,
   Gene,
   GeneDetailResponse,
+  GeneEvidenceResponse,
   GeneSearchResponse,
   ReleaseSummary,
   VariantDetailResponse,
+  VariantEvidenceResponse,
 } from "@gaph-browser/contracts/api";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -105,6 +107,8 @@ describe("GAPH Browser", () => {
     expect(
       screen.getByRole("link", { name: `Open variant ${variant.variantKey}` }),
     ).toBeInTheDocument();
+    expect(screen.getByText("Pathogenic")).toBeInTheDocument();
+    expect(screen.getByText("minimap2_asm20")).toBeInTheDocument();
   });
 
   it("opens a variant and links back to its gene context", async () => {
@@ -128,6 +132,8 @@ describe("GAPH Browser", () => {
     for (const link of geneLinks) {
       expect(link).toHaveAttribute("href", "/genes/672");
     }
+    expect(screen.getByText("Hereditary breast cancer")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "5" })).toBeInTheDocument();
   });
 });
 
@@ -140,6 +146,34 @@ function mockApi(): void {
     pagination: { total: 1, limit: 50, offset: 0 },
   };
   const variantDetail: VariantDetailResponse = { variant, genes: [gene] };
+  const evidence = {
+    variantKey: variant.variantKey,
+    geneId: gene.geneId,
+    annotation: {
+      lookupStatus: "ok",
+      supportRowCount: 3,
+      supportOrthologCount: 2,
+      clinvarSignificance: "Pathogenic",
+      clinvarReviewStars: 2,
+      clinvarId: "12345",
+      clinvarScvCount: 4,
+      clinvarHgvs: "NM_007294.4:c.1G>A",
+      clinvarDisease: "Hereditary breast cancer",
+      gnomadAf: 0.00025,
+      gnomadAfSource: "joint",
+      gnomadConsequence: "missense_variant",
+    },
+    strategies: [
+      {
+        strategy: "minimap2_asm20",
+        altSupportRowCount: 3,
+        altSupportOrthologCount: 2,
+        siteAlignedOrthologCount: 5,
+      },
+    ],
+  };
+  const geneEvidence: GeneEvidenceResponse = { items: [evidence] };
+  const variantEvidence: VariantEvidenceResponse = { items: [evidence] };
 
   vi.stubGlobal(
     "fetch",
@@ -148,6 +182,10 @@ function mockApi(): void {
       if (path === "/api/v1/release") return jsonResponse(release);
       if (path === "/api/v1/explore") return jsonResponse(explore);
       if (path.startsWith("/api/v1/genes?q=")) return jsonResponse(search);
+      if (path.includes("/genes/672/evidence")) return jsonResponse(geneEvidence);
+      if (path.includes("/variants/") && path.endsWith("/evidence")) {
+        return jsonResponse(variantEvidence);
+      }
       if (path.startsWith("/api/v1/genes/672")) return jsonResponse(geneDetail);
       if (path.startsWith("/api/v1/variants/")) return jsonResponse(variantDetail);
       return jsonResponse({ error: { code: "not_found", message: path } }, 404);

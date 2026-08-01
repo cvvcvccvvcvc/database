@@ -49,6 +49,43 @@ export interface Variant {
   eventType: string;
 }
 
+export interface StrategyEvidence {
+  strategy: string;
+  altSupportRowCount: number;
+  altSupportOrthologCount: number;
+  siteAlignedOrthologCount: number | null;
+}
+
+export interface VariantAnnotation {
+  lookupStatus: string;
+  supportRowCount: number;
+  supportOrthologCount: number;
+  clinvarSignificance: string | null;
+  clinvarReviewStars: number | null;
+  clinvarId: string | null;
+  clinvarScvCount: number | null;
+  clinvarHgvs: string | null;
+  clinvarDisease: string | null;
+  gnomadAf: number | null;
+  gnomadAfSource: string | null;
+  gnomadConsequence: string | null;
+}
+
+export interface VariantContextEvidence {
+  variantKey: string;
+  geneId: string;
+  annotation: VariantAnnotation;
+  strategies: StrategyEvidence[];
+}
+
+export interface GeneEvidenceResponse {
+  items: VariantContextEvidence[];
+}
+
+export interface VariantEvidenceResponse {
+  items: VariantContextEvidence[];
+}
+
 export interface GeneSearchResponse {
   items: Gene[];
   total: number;

@@ -3,7 +3,9 @@ import type {
   ExploreResponse,
   Gene,
   GeneSearchResponse,
+  StrategyEvidence,
   Variant,
+  VariantContextEvidence,
 } from "@gaph-browser/contracts/api";
 
 import type { LoadedRelease } from "./release.js";
@@ -19,7 +21,13 @@ export class ReleaseRepository {
   private constructor(
     private readonly instance: DuckDBInstance,
     private readonly release: LoadedRelease,
-    private readonly relations: Record<"genes" | "variants" | "geneVariants", string>,
+    private readonly relations: {
+      genes: string;
+      variants: string;
+      geneVariants: string;
+      annotations: string | null;
+      strategyEvidence: string | null;
+    },
   ) {}
 
   static async open(release: LoadedRelease): Promise<ReleaseRepository> {
@@ -31,6 +39,8 @@ export class ReleaseRepository {
       genes: parquetRelation(release.files.genes),
       variants: parquetRelation(release.files.variants),
       geneVariants: parquetRelation(release.files.gene_variants),
+      annotations: optionalParquetRelation(release.files.annotations),
+      strategyEvidence: optionalParquetRelation(release.files.strategy_evidence),
     });
   }
 
@@ -226,6 +236,96 @@ export class ReleaseRepository {
     }
   }
 
+  hasEvidence(): boolean {
+    return (
+      this.relations.annotations !== null &&
+      this.relations.strategyEvidence !== null
+    );
+  }
+
+  async getGeneEvidence(
+    gene: Gene,
+    limit: number,
+    offset: number,
+  ): Promise<VariantContextEvidence[]> {
+    const relations = this.evidenceRelations();
+    const values = {
+      geneId: gene.geneId,
+      chromosome: gene.chromosome,
+      limit,
+      offset,
+    };
+    const selected = `
+      SELECT annotation.*
+      FROM ${relations.annotations} AS annotation
+      JOIN ${this.relations.variants} AS variant USING (variant_key)
+      WHERE annotation.gene_id = $geneId
+        AND annotation.chromosome = $chromosome
+      ORDER BY variant.position1, variant.ref, variant.alt, variant.variant_key
+      LIMIT $limit OFFSET $offset
+    `;
+    const connection = await this.instance.connect();
+    try {
+      const annotations = await readRows(
+        connection,
+        `SELECT ${annotationSelect()} FROM (${selected}) AS annotation`,
+        values,
+      );
+      const strategies = await readRows(
+        connection,
+        `
+        WITH selected AS (${selected})
+        SELECT ${strategySelect("evidence")}
+        FROM ${relations.strategyEvidence} AS evidence
+        JOIN selected USING (variant_key, gene_id)
+        ORDER BY evidence.variant_key, evidence.strategy
+        `,
+        values,
+      );
+      return evidenceFromRows(annotations, strategies);
+    } finally {
+      connection.closeSync();
+    }
+  }
+
+  async getVariantEvidence(
+    variantKey: string,
+  ): Promise<VariantContextEvidence[]> {
+    const relations = this.evidenceRelations();
+    const location = this.variantLocation(variantKey);
+    const values = { variantKey, ...location };
+    const connection = await this.instance.connect();
+    try {
+      const annotations = await readRows(
+        connection,
+        `
+        SELECT ${annotationSelect()}
+        FROM ${relations.annotations}
+        WHERE variant_key = $variantKey
+          AND chromosome = $chromosome
+          AND tile_id = $tileId
+        ORDER BY gene_id
+        `,
+        values,
+      );
+      const strategies = await readRows(
+        connection,
+        `
+        SELECT ${strategySelect()}
+        FROM ${relations.strategyEvidence}
+        WHERE variant_key = $variantKey
+          AND chromosome = $chromosome
+          AND tile_id = $tileId
+        ORDER BY gene_id, strategy
+        `,
+        values,
+      );
+      return evidenceFromRows(annotations, strategies);
+    } finally {
+      connection.closeSync();
+    }
+  }
+
   variantLocation(variantKey: string): VariantLocation {
     const match = VARIANT_KEY_PATTERN.exec(variantKey);
     if (match === null) {
@@ -243,6 +343,19 @@ export class ReleaseRepository {
     return {
       chromosome,
       tileId: Math.floor((position1 - 1) / this.release.manifest.builder.tile_size_bp),
+    };
+  }
+
+  private evidenceRelations(): { annotations: string; strategyEvidence: string } {
+    if (
+      this.relations.annotations === null ||
+      this.relations.strategyEvidence === null
+    ) {
+      throw new TypeError("Evidence is not available in this release");
+    }
+    return {
+      annotations: this.relations.annotations,
+      strategyEvidence: this.relations.strategyEvidence,
     };
   }
 }
@@ -294,6 +407,37 @@ function variantSelect(alias?: string): string {
   `;
 }
 
+function annotationSelect(): string {
+  return `
+    variant_key,
+    gene_id,
+    lookup_status,
+    support_row_count::INTEGER AS support_row_count,
+    support_ortholog_count::INTEGER AS support_ortholog_count,
+    clinvar_sig,
+    clinvar_review_stars::INTEGER AS clinvar_review_stars,
+    clinvar_id,
+    clinvar_scv_count::INTEGER AS clinvar_scv_count,
+    clinvar_hgvs,
+    clinvar_disease,
+    gnomad_af,
+    gnomad_af_source,
+    gnomad_csq
+  `;
+}
+
+function strategySelect(alias?: string): string {
+  const prefix = alias === undefined ? "" : `${alias}.`;
+  return `
+    ${prefix}variant_key,
+    ${prefix}gene_id,
+    ${prefix}strategy,
+    ${prefix}alt_support_row_count::INTEGER AS alt_support_row_count,
+    ${prefix}alt_support_ortholog_count::INTEGER AS alt_support_ortholog_count,
+    ${prefix}site_aligned_ortholog_count::INTEGER AS site_aligned_ortholog_count
+  `;
+}
+
 function geneFromRow(row: Record<string, unknown>): Gene {
   return {
     geneId: stringValue(row, "gene_id"),
@@ -321,9 +465,54 @@ function variantFromRow(row: Record<string, unknown>): Variant {
   };
 }
 
+function evidenceFromRows(
+  annotations: Record<string, unknown>[],
+  strategies: Record<string, unknown>[],
+): VariantContextEvidence[] {
+  const strategiesByContext = new Map<string, StrategyEvidence[]>();
+  for (const row of strategies) {
+    const key = contextKey(row);
+    const values = strategiesByContext.get(key) ?? [];
+    values.push({
+      strategy: stringValue(row, "strategy"),
+      altSupportRowCount: integerValue(row, "alt_support_row_count"),
+      altSupportOrthologCount: integerValue(row, "alt_support_ortholog_count"),
+      siteAlignedOrthologCount: nullableInteger(row, "site_aligned_ortholog_count"),
+    });
+    strategiesByContext.set(key, values);
+  }
+  return annotations.map((row) => ({
+    variantKey: stringValue(row, "variant_key"),
+    geneId: stringValue(row, "gene_id"),
+    annotation: {
+      lookupStatus: stringValue(row, "lookup_status"),
+      supportRowCount: integerValue(row, "support_row_count"),
+      supportOrthologCount: integerValue(row, "support_ortholog_count"),
+      clinvarSignificance: nullableString(row, "clinvar_sig"),
+      clinvarReviewStars: nullableInteger(row, "clinvar_review_stars"),
+      clinvarId: nullableString(row, "clinvar_id"),
+      clinvarScvCount: nullableInteger(row, "clinvar_scv_count"),
+      clinvarHgvs: nullableString(row, "clinvar_hgvs"),
+      clinvarDisease: nullableString(row, "clinvar_disease"),
+      gnomadAf: nullableNumber(row, "gnomad_af"),
+      gnomadAfSource: nullableString(row, "gnomad_af_source"),
+      gnomadConsequence: nullableString(row, "gnomad_csq"),
+    },
+    strategies: strategiesByContext.get(contextKey(row)) ?? [],
+  }));
+}
+
+function contextKey(row: Record<string, unknown>): string {
+  return `${stringValue(row, "variant_key")}\0${stringValue(row, "gene_id")}`;
+}
+
 function parquetRelation(files: string[]): string {
   const paths = files.map(sqlString).join(", ");
   return `read_parquet([${paths}], hive_partitioning = false)`;
+}
+
+function optionalParquetRelation(files: string[] | undefined): string | null {
+  return files === undefined ? null : parquetRelation(files);
 }
 
 function sqlString(value: string): string {
@@ -364,4 +553,20 @@ function integerValue(row: Record<string, unknown> | undefined, key: string): nu
     throw new TypeError(`DuckDB returned an invalid ${key}`);
   }
   return number;
+}
+
+function nullableInteger(
+  row: Record<string, unknown>,
+  key: string,
+): number | null {
+  return row[key] === null ? null : integerValue(row, key);
+}
+
+function nullableNumber(row: Record<string, unknown>, key: string): number | null {
+  const value = row[key];
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`DuckDB returned an invalid ${key}`);
+  }
+  return value;
 }

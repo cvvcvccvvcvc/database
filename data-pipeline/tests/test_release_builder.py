@@ -34,6 +34,8 @@ class ReleaseBuilderTests(unittest.TestCase):
             self.assertEqual(tables["genes"]["row_count"], 2)
             self.assertEqual(tables["variants"]["row_count"], 2)
             self.assertEqual(tables["gene_variants"]["row_count"], 3)
+            self.assertEqual(tables["annotations"]["row_count"], 3)
+            self.assertEqual(tables["strategy_evidence"]["row_count"], 3)
             self.assertEqual(tables["variants"]["file_count"], 2)
             self.assertEqual(manifest["builder"]["duckdb_version"], "1.5.5")
             self.assertEqual(
@@ -53,8 +55,16 @@ class ReleaseBuilderTests(unittest.TestCase):
             self.assertEqual(set(manifest), set(schema["required"]))
             self.assertEqual(
                 set(tables),
-                {"genes", "variants", "gene_variants"},
+                {
+                    "genes",
+                    "variants",
+                    "gene_variants",
+                    "annotations",
+                    "strategy_evidence",
+                },
             )
+            self.assertTrue(manifest["capabilities"]["annotations"])
+            self.assertTrue(manifest["capabilities"]["strategy_evidence"])
 
             with duckdb.connect() as connection:
                 indel = connection.execute(
@@ -66,6 +76,27 @@ class ReleaseBuilderTests(unittest.TestCase):
                     [str(release / "variants/**/*.parquet")],
                 ).fetchone()
             self.assertEqual(indel, ("T", "TA"))
+
+            with duckdb.connect() as connection:
+                annotation = connection.execute(
+                    """
+                    SELECT clinvar_sig, clinvar_review_stars, gnomad_af
+                    FROM read_parquet(?, hive_partitioning = false)
+                    WHERE variant_key = '1:100:A>G' AND gene_id = '1'
+                    """,
+                    [str(release / "annotations/**/*.parquet")],
+                ).fetchone()
+                strategy = connection.execute(
+                    """
+                    SELECT strategy, alt_support_ortholog_count,
+                           site_aligned_ortholog_count
+                    FROM read_parquet(?, hive_partitioning = false)
+                    WHERE variant_key = '1:100:A>G' AND gene_id = '1'
+                    """,
+                    [str(release / "strategy_evidence/**/*.parquet")],
+                ).fetchone()
+            self.assertEqual(annotation, ("Pathogenic", 2, 0.00025))
+            self.assertEqual(strategy, ("minimap2_asm20", 2, 3))
 
     def test_does_not_overwrite_existing_release(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

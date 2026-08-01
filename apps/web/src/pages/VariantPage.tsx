@@ -1,9 +1,17 @@
-import type { VariantDetailResponse } from "@gaph-browser/contracts/api";
+import type {
+  VariantDetailResponse,
+  VariantEvidenceResponse,
+} from "@gaph-browser/contracts/api";
 import { ArrowLeft, ArrowRight, ArrowUpRight } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import { ErrorState, LoadingState } from "../components/RequestState";
-import { formatLocus } from "../format";
+import {
+  ClinVarSummary,
+  GnomadSummary,
+  StrategyEvidenceTable,
+} from "../components/Evidence";
+import { formatInteger, formatLocus } from "../format";
 import { useApi } from "../hooks/useApi";
 
 export function VariantPage(): React.JSX.Element {
@@ -12,6 +20,11 @@ export function VariantPage(): React.JSX.Element {
     variantKey === ""
       ? null
       : `/api/v1/variants/${encodeURIComponent(variantKey)}`,
+  );
+  const evidenceState = useApi<VariantEvidenceResponse>(
+    variantKey === ""
+      ? null
+      : `/api/v1/variants/${encodeURIComponent(variantKey)}/evidence`,
   );
 
   if (state.status === "loading" || state.status === "idle") {
@@ -22,6 +35,11 @@ export function VariantPage(): React.JSX.Element {
   }
 
   const { variant, genes } = state.data;
+  const evidenceByGene = new Map(
+    evidenceState.status === "success"
+      ? (evidenceState.data.items ?? []).map((item) => [item.geneId, item])
+      : [],
+  );
   return (
     <article>
       <Link className="back-link" to={genes[0] ? `/genes/${genes[0].geneId}` : "/"}>
@@ -58,6 +76,50 @@ export function VariantPage(): React.JSX.Element {
           </strong>
         </div>
       </section>
+
+      {genes.map((gene) => {
+        const evidence = evidenceByGene.get(gene.geneId);
+        if (evidence === undefined) return null;
+        return (
+          <section className="evidence-section" key={gene.geneId}>
+            <div className="section-heading-row">
+              <div>
+                <p className="section-kicker">Evidence in target context</p>
+                <h2>{gene.symbol ?? gene.geneId}</h2>
+              </div>
+              <strong>
+                {formatInteger(evidence.annotation.supportOrthologCount)} orthologs
+              </strong>
+            </div>
+            <dl className="metadata-grid evidence-metadata">
+              <Metadata
+                label="ClinVar"
+                value={<ClinVarSummary annotation={evidence.annotation} />}
+              />
+              <Metadata
+                label="ClinVar disease"
+                value={evidence.annotation.clinvarDisease ?? "Not found"}
+              />
+              <Metadata
+                label="ClinVar HGVS"
+                value={evidence.annotation.clinvarHgvs ?? "Not found"}
+                mono
+              />
+              <Metadata
+                label="gnomAD AF"
+                value={<GnomadSummary annotation={evidence.annotation} />}
+                mono
+              />
+              <Metadata
+                label="gnomAD consequence"
+                value={evidence.annotation.gnomadConsequence ?? "Not found"}
+              />
+              <Metadata label="Lookup status" value={evidence.annotation.lookupStatus} />
+            </dl>
+            <StrategyEvidenceTable strategies={evidence.strategies} />
+          </section>
+        );
+      })}
 
       <section aria-labelledby="genes-title" className="table-section">
         <div className="section-heading-row">
@@ -108,6 +170,23 @@ export function VariantPage(): React.JSX.Element {
         </div>
       </section>
     </article>
+  );
+}
+
+function Metadata({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: React.ReactNode;
+  mono?: boolean;
+}): React.JSX.Element {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd className={mono ? "mono" : undefined}>{value}</dd>
+    </div>
   );
 }
 

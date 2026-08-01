@@ -74,7 +74,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(manifest["status"], "complete")
             self.assertEqual(
                 {table["name"] for table in manifest["tables"]},
-                {"genes", "variants", "gene_variants"},
+                {
+                    "genes",
+                    "variants",
+                    "gene_variants",
+                    "annotations",
+                    "strategy_evidence",
+                },
             )
 
     @staticmethod
