@@ -55,9 +55,9 @@ def create_source_run(
     _write_json(
         run / "annotation/manifest.json",
         {
-            "variant_context_count": 11,
-            "event_row_count": 20,
-            "variant_strategy_support_count": 17,
+            "variant_context_count": 3,
+            "event_row_count": 3,
+            "variant_strategy_support_count": 3,
             "failure_count": 0,
             "gnomad_region_failure_count": gnomad_failures,
             "gnomad_dataset": "gnomad_r4",
@@ -72,6 +72,94 @@ def create_source_run(
 
     for spec in REQUIRED_TABLES:
         _write_tsv(run / spec.relative_path, spec.required_columns)
+    _write_tsv(
+        run / "fetch/genes.tsv.gz",
+        REQUIRED_TABLES[0].required_columns,
+        [
+            {
+                "gene_id": "1",
+                "symbol": "GENE1",
+                "description": "Synthetic gene one",
+                "gene_type": "PROTEIN_CODING",
+                "assembly_accession": "GCF_000001405.40",
+                "genomic_accession": "NC_000001.11",
+                "chromosome": "1",
+                "begin": "50",
+                "end": "150",
+                "orientation": "plus",
+                "sequence_length": "101",
+                "ensembl_gene_ids": "ENSG00000000001",
+            },
+            {
+                "gene_id": "2",
+                "symbol": "GENE2",
+                "description": "Synthetic gene two",
+                "gene_type": "PROTEIN_CODING",
+                "assembly_accession": "GCF_000001405.40",
+                "genomic_accession": "NC_000002.12",
+                "chromosome": "2",
+                "begin": "90",
+                "end": "250",
+                "orientation": "minus",
+                "sequence_length": "161",
+                "ensembl_gene_ids": "ENSG00000000002",
+            },
+        ],
+    )
+    annotation_rows = [
+        {
+            "variant_key": "1:100:A>G",
+            "gene_id": "1",
+            "event_type": "snv",
+            "ref": "A",
+            "alt": "G",
+            "lookup_status": "ok",
+            "strategies": "minimap2_asm20",
+            "support_row_count": "2",
+            "support_ortholog_count": "2",
+        },
+        {
+            "variant_key": "1:100:A>G",
+            "gene_id": "2",
+            "event_type": "snv",
+            "ref": "A",
+            "alt": "G",
+            "lookup_status": "ok",
+            "strategies": "minimap2_asm20",
+            "support_row_count": "1",
+            "support_ortholog_count": "1",
+        },
+        {
+            "variant_key": "2:200:T>TA",
+            "gene_id": "2",
+            "event_type": "ins",
+            "ref": "",
+            "alt": "A",
+            "lookup_status": "ok",
+            "strategies": "nucmer",
+            "support_row_count": "1",
+            "support_ortholog_count": "1",
+        },
+    ]
+    _write_tsv(
+        run / "annotation/variant_annotations.tsv.gz",
+        REQUIRED_TABLES[6].required_columns,
+        annotation_rows,
+    )
+    _write_tsv(
+        run / "annotation/variant_strategy_support.tsv.gz",
+        REQUIRED_TABLES[7].required_columns,
+        [
+            {
+                "variant_key": row["variant_key"],
+                "gene_id": row["gene_id"],
+                "strategy": row["strategies"],
+                "alt_support_row_count": row["support_row_count"],
+                "alt_support_ortholog_count": row["support_ortholog_count"],
+            }
+            for row in annotation_rows
+        ],
+    )
     if include_optional:
         for spec in OPTIONAL_TABLES:
             _write_tsv(run / spec.relative_path, spec.required_columns)
@@ -85,7 +173,7 @@ def create_source_run(
             {
                 "schema_version": 1,
                 "status": "complete",
-                "row_count": 11,
+                "row_count": 3,
                 "source": {
                     "path": "/obsolete/cluster/path/variant_annotations.tsv.gz",
                     "size_bytes": source.stat().st_size,
@@ -100,8 +188,12 @@ def create_source_run(
     return run
 
 
-def rewrite_table(path: Path, columns: tuple[str, ...] | list[str]) -> None:
-    _write_tsv(path, columns)
+def rewrite_table(
+    path: Path,
+    columns: tuple[str, ...] | list[str],
+    rows: list[dict[str, str]] | None = None,
+) -> None:
+    _write_tsv(path, columns, rows)
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -109,7 +201,13 @@ def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def _write_tsv(path: Path, columns: tuple[str, ...] | list[str]) -> None:
+def _write_tsv(
+    path: Path,
+    columns: tuple[str, ...] | list[str],
+    rows: list[dict[str, str]] | None = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(path, "wt", encoding="utf-8", newline="") as handle:
         handle.write("\t".join(columns) + "\n")
+        for row in rows or []:
+            handle.write("\t".join(row.get(column, "") for column in columns) + "\n")

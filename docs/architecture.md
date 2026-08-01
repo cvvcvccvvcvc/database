@@ -54,9 +54,11 @@ It never receives local file paths or queries Parquet directly.
 ## Storage Model
 
 Parquet with ZSTD compression is the canonical portable release format. Large
-fact tables are partitioned by reference contig and genomic tile after the
-1-Mb versus 5-Mb layout is measured on the 590-gene run. DuckDB is the initial
-query engine because the workload is immutable and read-heavy.
+fact tables are partitioned by reference contig and 5-Mb genomic tile. A
+20-gene benchmark selected this lower-file-count default; it must be measured
+again on the 590-gene release before the API storage contract is frozen.
+DuckDB is the initial query engine because the workload is immutable and
+read-heavy.
 
 The first deployment is local. PostgreSQL, Elasticsearch, distributed compute,
 authentication, and cloud deployment are intentionally deferred until measured
@@ -73,8 +75,7 @@ traffic or data volume requires them.
 
 ## Technology Split
 
-- Scientific transformation: Python 3.12 and DuckDB/PyArrow where justified by
-  measured behavior.
+- Scientific transformation: Python 3.12 and DuckDB.
 - Browser API: TypeScript on Node.js 24 with the supported DuckDB Node client.
 - User interface: React and TypeScript.
 - Cross-language contracts: JSON Schema.

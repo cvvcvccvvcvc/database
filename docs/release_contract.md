@@ -36,14 +36,11 @@ unavailable. Missing data must not be represented as an empty successful table.
 The release manifest records:
 
 - release schema version and release ID;
-- source run ID and run-manifest checksum;
-- GAPH Git commit and dirty status when available;
-- GRCh38 assembly accession;
-- enabled strategies and strategy eligibility counts;
-- VEP, ClinVar, gnomAD, NCBI taxonomy, and Ensembl source versions;
-- confidence-rule identifier or an explicit `unavailable` value;
+- the validated portable source-run inventory, including the run-manifest
+  checksum, GAPH commit, GRCh38 assembly, enabled strategies, source versions,
+  scientific counts, and quality warnings;
 - every emitted table, row count, partitioning, and checksum;
-- builder version and completion timestamp.
+- builder version, resource configuration, and completion timestamp.
 
 ## Core Entities
 

@@ -18,6 +18,6 @@ See [Architecture](docs/architecture.md) and
 
 ## Status
 
-The repository currently contains the approved architecture scaffold. The next
-milestone is a bounded-memory data-pipeline vertical slice against a restored
-GAPH run.
+Completed-run validation and the first bounded-memory Parquet release slice
+(`genes`, `variants`, and `gene_variants`) are implemented. The next milestone
+is a read-only API vertical slice over a generated release.

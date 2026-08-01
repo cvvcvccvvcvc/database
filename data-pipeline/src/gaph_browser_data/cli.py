@@ -10,7 +10,8 @@ import tempfile
 from pathlib import Path
 from typing import Sequence
 
-from .errors import RunValidationError
+from .errors import ReleaseBuildError, RunValidationError
+from .release_builder import BuildConfig, GIB, build_release
 from .source_run import inspect_source_run, validate_source_run
 
 
@@ -28,6 +29,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     inspect.add_argument("--run-dir", type=Path, required=True)
     inspect.add_argument("--output", type=Path)
+
+    build = commands.add_parser(
+        "build-release", help="build an immutable Parquet release"
+    )
+    build.add_argument("--run-dir", type=Path, required=True)
+    build.add_argument("--releases-dir", type=Path, required=True)
+    build.add_argument("--release-id", required=True)
+    build.add_argument("--tile-size-bp", type=int, default=5_000_000)
+    build.add_argument("--threads", type=int, default=4)
+    build.add_argument("--memory-limit-gib", type=float, default=2.0)
+    build.add_argument("--max-temp-gib", type=float, default=20.0)
     return parser
 
 
@@ -39,6 +51,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Valid completed GAPH source run: {args.run_dir}")
             return 0
 
+        if args.command == "build-release":
+            release = build_release(
+                run_dir=args.run_dir,
+                releases_dir=args.releases_dir,
+                release_id=args.release_id,
+                config=BuildConfig(
+                    tile_size_bp=args.tile_size_bp,
+                    threads=args.threads,
+                    memory_limit_bytes=int(args.memory_limit_gib * GIB),
+                    max_temp_bytes=int(args.max_temp_gib * GIB),
+                ),
+            )
+            print(f"Published GAPH Browser release: {release}")
+            return 0
+
         inventory = inspect_source_run(args.run_dir)
         payload = json.dumps(inventory, indent=2, sort_keys=True) + "\n"
         if args.output is None:
@@ -46,7 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             _write_text_atomic(args.output, payload)
         return 0
-    except RunValidationError as error:
+    except (ReleaseBuildError, RunValidationError) as error:
         print(f"gaph-data: {error}", file=sys.stderr)
         return 2
 

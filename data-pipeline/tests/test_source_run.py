@@ -19,7 +19,7 @@ class SourceRunTests(unittest.TestCase):
 
             self.assertEqual(inventory["run_id"], "synthetic_run")
             self.assertEqual(inventory["counts"]["input_gene_count"], 2)
-            self.assertEqual(inventory["counts"]["variant_context_count"], 11)
+            self.assertEqual(inventory["counts"]["variant_context_count"], 3)
             self.assertEqual(inventory["quality"]["gnomad_region_failure_count"], 3)
             self.assertEqual(inventory["sources"]["vep"]["release"], "116")
             self.assertTrue(inventory["capabilities"]["bulk_vep"])

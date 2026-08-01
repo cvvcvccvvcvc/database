@@ -24,7 +24,20 @@ REQUIRED_TABLES = (
     TableSpec(
         "genes",
         "fetch/genes.tsv.gz",
-        ("gene_id", "chromosome", "begin", "end", "sequence_length"),
+        (
+            "gene_id",
+            "symbol",
+            "description",
+            "gene_type",
+            "assembly_accession",
+            "genomic_accession",
+            "chromosome",
+            "begin",
+            "end",
+            "orientation",
+            "sequence_length",
+            "ensembl_gene_ids",
+        ),
     ),
     TableSpec(
         "target_features",

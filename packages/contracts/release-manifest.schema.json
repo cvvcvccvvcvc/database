@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "release-manifest.schema.json",
+  "title": "GAPH Browser release manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "release_id",
+    "status",
+    "created_at",
+    "source",
+    "builder",
+    "tables",
+    "capabilities"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "release_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+    "status": { "const": "complete" },
+    "created_at": { "type": "string" },
+    "source": { "$ref": "source-run-inventory.schema.json" },
+    "builder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package",
+        "package_version",
+        "duckdb_version",
+        "tile_size_bp",
+        "threads",
+        "memory_limit_bytes",
+        "max_temp_bytes",
+        "row_group_size",
+        "duration_seconds"
+      ],
+      "properties": {
+        "package": { "const": "gaph-browser-data" },
+        "package_version": { "type": "string" },
+        "duckdb_version": { "type": "string" },
+        "tile_size_bp": { "type": "integer", "minimum": 1 },
+        "threads": { "type": "integer", "minimum": 1 },
+        "memory_limit_bytes": { "type": "integer", "minimum": 67108864 },
+        "max_temp_bytes": { "type": "integer", "minimum": 1 },
+        "row_group_size": { "type": "integer", "minimum": 2048 },
+        "duration_seconds": { "type": "number", "minimum": 0 }
+      }
+    },
+    "tables": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "$ref": "#/$defs/table" }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "genes",
+        "variants",
+        "gene_variants",
+        "strategy_evidence",
+        "annotations",
+        "exact_taxon_support"
+      ],
+      "properties": {
+        "genes": { "const": true },
+        "variants": { "const": true },
+        "gene_variants": { "const": true },
+        "strategy_evidence": { "const": false },
+        "annotations": { "const": false },
+        "exact_taxon_support": { "const": false }
+      }
+    }
+  },
+  "$defs": {
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "type": { "type": "string", "minLength": 1 }
+      }
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "relative_path",
+        "row_count",
+        "file_count",
+        "size_bytes",
+        "sha256",
+        "columns",
+        "primary_key",
+        "partitioning"
+      ],
+      "properties": {
+        "name": { "enum": ["genes", "variants", "gene_variants"] },
+        "relative_path": { "type": "string", "minLength": 1 },
+        "row_count": { "type": "integer", "minimum": 0 },
+        "file_count": { "type": "integer", "minimum": 1 },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/column" }
+        },
+        "primary_key": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "partitioning": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
