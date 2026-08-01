@@ -27,14 +27,14 @@ export function SearchForm(): React.JSX.Element {
     <form className="global-search" role="search" onSubmit={submit}>
       <Search aria-hidden="true" size={18} strokeWidth={1.8} />
       <input
-        aria-label="Search genes"
-        maxLength={100}
+        aria-label="Search genes or variants"
+        maxLength={500}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Gene symbol, Entrez ID, or description"
+        placeholder="Gene or chr17:43050000:A>G"
         type="search"
         value={query}
       />
-      <button aria-label="Run gene search" title="Search" type="submit">
+      <button aria-label="Run search" title="Search" type="submit">
         <Search aria-hidden="true" size={18} />
       </button>
     </form>

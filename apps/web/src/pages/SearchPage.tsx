@@ -1,7 +1,7 @@
 import type {
   ExploreResponse,
   Gene,
-  GeneSearchResponse,
+  SearchResponse,
   Variant,
 } from "@gaph-browser/contracts/api";
 import { ArrowUpRight } from "lucide-react";
@@ -14,8 +14,8 @@ import { useApi } from "../hooks/useApi";
 export function SearchPage(): React.JSX.Element {
   const [searchParams] = useSearchParams();
   const query = (searchParams.get("q") ?? "").trim();
-  const state = useApi<GeneSearchResponse>(
-    query === "" ? null : `/api/v1/genes?q=${encodeURIComponent(query)}&limit=50`,
+  const state = useApi<SearchResponse>(
+    query === "" ? null : `/api/v1/search?q=${encodeURIComponent(query)}&limit=50`,
   );
 
   if (query === "") {
@@ -25,15 +25,19 @@ export function SearchPage(): React.JSX.Element {
   return (
     <section>
       <header className="page-heading compact-heading">
-        <p className="section-kicker">Gene search</p>
+        <p className="section-kicker">Database search</p>
         <h1>
           Results for <span>"{query}"</span>
         </h1>
       </header>
-      {state.status === "loading" && <LoadingState label="Searching genes" />}
+      {state.status === "loading" && <LoadingState label="Searching database" />}
       {state.status === "error" && <ErrorState error={state.error} />}
       {state.status === "success" && (
-        <SearchResults query={query} result={state.data} />
+        state.data.kind === "gene" ? (
+          <GeneSearchResults query={query} result={state.data} />
+        ) : (
+          <VariantSearchResults query={query} result={state.data} />
+        )
       )}
     </section>
   );
@@ -130,14 +134,14 @@ function VariantExamples({ variants }: { variants: Variant[] }): React.JSX.Eleme
   );
 }
 
-function SearchResults({
+function GeneSearchResults({
   query,
   result,
 }: {
   query: string;
-  result: GeneSearchResponse;
+  result: SearchResponse;
 }): React.JSX.Element {
-  if (result.items.length === 0) {
+  if (result.genes.length === 0) {
     return (
       <div className="empty-state compact-empty">
         <h2>No genes found</h2>
@@ -150,8 +154,8 @@ function SearchResults({
     <div className="table-section">
       <div className="table-toolbar">
         <strong>{formatInteger(result.total)} matches</strong>
-        {result.total > result.items.length && (
-          <span>Showing first {result.items.length}</span>
+        {result.total > result.genes.length && (
+          <span>Showing first {result.genes.length}</span>
         )}
       </div>
       <div className="table-scroll">
@@ -167,7 +171,7 @@ function SearchResults({
             </tr>
           </thead>
           <tbody>
-            {result.items.map((gene) => (
+            {result.genes.map((gene) => (
               <tr key={gene.geneId}>
                 <td>
                   <Link className="primary-link" to={`/genes/${gene.geneId}`}>
@@ -186,6 +190,78 @@ function SearchResults({
                     className="row-action"
                     title="Open gene"
                     to={`/genes/${gene.geneId}`}
+                  >
+                    <ArrowUpRight aria-hidden="true" size={17} />
+                  </Link>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function VariantSearchResults({
+  query,
+  result,
+}: {
+  query: string;
+  result: SearchResponse;
+}): React.JSX.Element {
+  if (result.variants.length === 0) {
+    return (
+      <div className="empty-state compact-empty">
+        <h2>No variants found</h2>
+        <p className="mono">{query}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="table-section">
+      <div className="table-toolbar">
+        <strong>{formatInteger(result.total)} matches</strong>
+        {result.total > result.variants.length && (
+          <span>Showing first {result.variants.length}</span>
+        )}
+      </div>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Variant</th>
+              <th>Locus</th>
+              <th>REF</th>
+              <th>ALT</th>
+              <th>Event</th>
+              <th aria-label="Open variant" />
+            </tr>
+          </thead>
+          <tbody>
+            {result.variants.map((variant) => (
+              <tr key={variant.variantKey}>
+                <td className="mono variant-key-cell">
+                  <Link
+                    className="primary-link"
+                    to={`/variants/${encodeURIComponent(variant.variantKey)}`}
+                  >
+                    {variant.variantKey}
+                  </Link>
+                </td>
+                <td className="mono">
+                  {formatLocus(variant.chromosome, variant.position1)}
+                </td>
+                <td className="allele-ref mono">{variant.ref}</td>
+                <td className="allele-alt mono">{variant.alt}</td>
+                <td>{variant.eventType}</td>
+                <td>
+                  <Link
+                    aria-label={`Open variant ${variant.variantKey}`}
+                    className="row-action"
+                    title="Open variant"
+                    to={`/variants/${encodeURIComponent(variant.variantKey)}`}
                   >
                     <ArrowUpRight aria-hidden="true" size={17} />
                   </Link>

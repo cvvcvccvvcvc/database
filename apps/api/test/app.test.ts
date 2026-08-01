@@ -51,6 +51,33 @@ test("serves the first release, gene, and variant API slice", async (context) =>
   assert.equal(searchPayload.total, 1);
   assert.equal(searchPayload.items[0].geneId, "672");
 
+  const unifiedGeneSearch = await app.inject({
+    method: "GET",
+    url: "/api/v1/search?q=BRCA1",
+  });
+  assert.equal(unifiedGeneSearch.statusCode, 200);
+  const unifiedGenePayload = unifiedGeneSearch.json();
+  assertContract("searchResponse", unifiedGenePayload);
+  assert.equal(unifiedGenePayload.kind, "gene");
+  assert.equal(unifiedGenePayload.genes[0].geneId, "672");
+
+  for (const query of [
+    "chr17:43050000:A>G",
+    "17%2043050000%20A%20G",
+    "17:43050000",
+  ]) {
+    const variantSearch = await app.inject({
+      method: "GET",
+      url: `/api/v1/search?q=${query}`,
+    });
+    assert.equal(variantSearch.statusCode, 200, variantSearch.body);
+    const payload = variantSearch.json();
+    assertContract("searchResponse", payload);
+    assert.equal(payload.kind, "variant");
+    assert.equal(payload.total, 1);
+    assert.equal(payload.variants[0].variantKey, "17:43050000:A>G");
+  }
+
   const geneResponse = await app.inject({
     method: "GET",
     url: "/api/v1/genes/672?limit=10&offset=0",
@@ -131,6 +158,16 @@ test("returns stable client errors", async (context) => {
   });
   assert.equal(blankSearch.statusCode, 400);
   assert.equal(blankSearch.json().error.code, "invalid_request");
+
+  const invalidVariantSearch = await app.inject({
+    method: "GET",
+    url: "/api/v1/search?q=17:not-a-position",
+  });
+  assert.equal(invalidVariantSearch.statusCode, 400);
+  assert.equal(
+    invalidVariantSearch.json().error.code,
+    "invalid_variant_query",
+  );
 });
 
 test("rejects release files changed after publication", async (context) => {

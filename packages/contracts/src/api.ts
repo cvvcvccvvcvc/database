@@ -91,6 +91,13 @@ export interface GeneSearchResponse {
   total: number;
 }
 
+export interface SearchResponse {
+  kind: "gene" | "variant";
+  genes: Gene[];
+  variants: Variant[];
+  total: number;
+}
+
 export interface ExploreResponse {
   genes: Gene[];
   variants: Variant[];

@@ -53,6 +53,8 @@ export function HelpPage(): React.JSX.Element {
           paragraphs: [
             "Variant keys use chrom:position:REF>ALT on the GRCh38 target " +
               "assembly. Coordinates are 1-based.",
+            "Search accepts a full variant key, CHROM POS REF ALT fields such as " +
+              "17 43050000 A G, or a locus such as 17:43050000.",
           ],
         },
         {

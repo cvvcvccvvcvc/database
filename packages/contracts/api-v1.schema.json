@@ -196,6 +196,23 @@
         "total": { "type": "integer", "minimum": 0 }
       }
     },
+    "searchResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "genes", "variants", "total"],
+      "properties": {
+        "kind": { "enum": ["gene", "variant"] },
+        "genes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/gene" }
+        },
+        "variants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/variant" }
+        },
+        "total": { "type": "integer", "minimum": 0 }
+      }
+    },
     "exploreResponse": {
       "type": "object",
       "additionalProperties": false,

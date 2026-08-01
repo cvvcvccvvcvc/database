@@ -3,8 +3,8 @@ import type {
   Gene,
   GeneDetailResponse,
   GeneEvidenceResponse,
-  GeneSearchResponse,
   ReleaseSummary,
+  SearchResponse,
   VariantDetailResponse,
   VariantEvidenceResponse,
 } from "@gaph-browser/contracts/api";
@@ -135,11 +135,37 @@ describe("GAPH Browser", () => {
     expect(screen.getByText("Hereditary breast cancer")).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "5" })).toBeInTheDocument();
   });
+
+  it("searches a normalized variant from the global search", async () => {
+    mockApi();
+    window.history.pushState({}, "", `/?q=${encodeURIComponent(variant.variantKey)}`);
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("link", { name: variant.variantKey }),
+    ).toHaveAttribute(
+      "href",
+      `/variants/${encodeURIComponent(variant.variantKey)}`,
+    );
+    expect(screen.getByText("1 matches")).toBeInTheDocument();
+  });
 });
 
 function mockApi(): void {
   const explore: ExploreResponse = { genes: [gene], variants: [variant] };
-  const search: GeneSearchResponse = { items: [gene], total: 1 };
+  const geneSearch: SearchResponse = {
+    kind: "gene",
+    genes: [gene],
+    variants: [],
+    total: 1,
+  };
+  const variantSearch: SearchResponse = {
+    kind: "variant",
+    genes: [],
+    variants: [variant],
+    total: 1,
+  };
   const geneDetail: GeneDetailResponse = {
     gene,
     variants: [variant],
@@ -181,7 +207,9 @@ function mockApi(): void {
       const path = typeof input === "string" ? input : input.toString();
       if (path === "/api/v1/release") return jsonResponse(release);
       if (path === "/api/v1/explore") return jsonResponse(explore);
-      if (path.startsWith("/api/v1/genes?q=")) return jsonResponse(search);
+      if (path.startsWith("/api/v1/search?q=")) {
+        return jsonResponse(path.includes("43071077") ? variantSearch : geneSearch);
+      }
       if (path.includes("/genes/672/evidence")) return jsonResponse(geneEvidence);
       if (path.includes("/variants/") && path.endsWith("/evidence")) {
         return jsonResponse(variantEvidence);

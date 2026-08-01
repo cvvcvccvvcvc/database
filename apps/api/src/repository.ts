@@ -17,6 +17,12 @@ export interface VariantLocation {
   tileId: number;
 }
 
+export interface ParsedVariantQuery extends VariantLocation {
+  position1: number;
+  ref: string | null;
+  alt: string | null;
+}
+
 export class ReleaseRepository {
   private constructor(
     private readonly instance: DuckDBInstance,
@@ -124,6 +130,58 @@ export class ReleaseRepository {
       );
       return {
         items: rows.map(geneFromRow),
+        total: integerValue(totalRows[0], "total"),
+      };
+    } finally {
+      connection.closeSync();
+    }
+  }
+
+  async searchVariants(
+    query: ParsedVariantQuery,
+    limit: number,
+  ): Promise<{ variants: Variant[]; total: number }> {
+    const alleleFilter =
+      query.ref === null ? "" : "AND ref = $ref AND alt = $alt";
+    const locationValues = {
+      chromosome: query.chromosome,
+      tileId: query.tileId,
+      position1: query.position1,
+    };
+    const values =
+      query.ref === null
+        ? locationValues
+        : { ...locationValues, ref: query.ref, alt: query.alt ?? "" };
+    const connection = await this.instance.connect();
+    try {
+      const totalRows = await readRows(
+        connection,
+        `
+        SELECT count(*) AS total
+        FROM ${this.relations.variants}
+        WHERE chromosome = $chromosome
+          AND tile_id = $tileId
+          AND position1 = $position1
+          ${alleleFilter}
+        `,
+        values,
+      );
+      const rows = await readRows(
+        connection,
+        `
+        SELECT ${variantSelect()}
+        FROM ${this.relations.variants}
+        WHERE chromosome = $chromosome
+          AND tile_id = $tileId
+          AND position1 = $position1
+          ${alleleFilter}
+        ORDER BY ref, alt, variant_key
+        LIMIT $limit
+        `,
+        { ...values, limit },
+      );
+      return {
+        variants: rows.map(variantFromRow),
         total: integerValue(totalRows[0], "total"),
       };
     } finally {
@@ -358,6 +416,52 @@ export class ReleaseRepository {
       strategyEvidence: this.relations.strategyEvidence,
     };
   }
+}
+
+export function parseVariantQuery(
+  query: string,
+  tileSizeBp: number,
+): ParsedVariantQuery | null {
+  const exact = /^(?:chr)?([^:\s]+):(\d+):([^>\s]+)>([^\s]+)$/i.exec(query);
+  const locus = /^(?:chr)?([^:\s]+):(\d+)$/i.exec(query);
+  const fields = /^(?:chr)?([^\s,]+)[\s,]+(\d+)[\s,]+([^\s,]+)[\s,]+([^\s,]+)$/i.exec(
+    query,
+  );
+  const match = exact ?? fields ?? locus;
+  if (match === null) {
+    if (/^(?:chr)?(?:\d{1,2}|X|Y|MT|M):/i.test(query)) {
+      throw new TypeError(
+        "Variant query must use chrom:position[:REF>ALT] or CHROM POS REF ALT fields",
+      );
+    }
+    return null;
+  }
+
+  const chromosome = normalizeChromosome(match[1]);
+  const position1 = Number(match[2]);
+  if (!Number.isSafeInteger(position1) || position1 < 1) {
+    throw new TypeError("Variant query contains an invalid genomic position");
+  }
+  const ref = match[3]?.toUpperCase() ?? null;
+  const alt = match[4]?.toUpperCase() ?? null;
+  return {
+    chromosome,
+    position1,
+    ref,
+    alt,
+    tileId: Math.floor((position1 - 1) / tileSizeBp),
+  };
+}
+
+function normalizeChromosome(value: string | undefined): string {
+  if (value === undefined || value.length === 0) {
+    throw new TypeError("Variant query contains an invalid chromosome");
+  }
+  const normalized = value.toUpperCase();
+  if (/^\d+$/.test(normalized)) {
+    return String(Number(normalized));
+  }
+  return normalized === "M" ? "MT" : normalized;
 }
 
 type QueryValues = Record<string, string | number>;

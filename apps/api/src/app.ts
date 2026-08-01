@@ -7,12 +7,13 @@ import type {
   ExploreResponse,
   GeneDetailResponse,
   GeneEvidenceResponse,
+  SearchResponse,
   VariantDetailResponse,
   VariantEvidenceResponse,
 } from "@gaph-browser/contracts/api";
 
 import { loadRelease } from "./release.js";
-import { ReleaseRepository } from "./repository.js";
+import { parseVariantQuery, ReleaseRepository } from "./repository.js";
 
 interface BuildAppOptions {
   releaseDir: string;
@@ -20,6 +21,11 @@ interface BuildAppOptions {
 }
 
 interface GeneSearchQuery {
+  q: string;
+  limit?: number;
+}
+
+interface SearchQuery {
   q: string;
   limit?: number;
 }
@@ -51,6 +57,63 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.get("/api/v1/explore", async (): Promise<ExploreResponse> => {
     return repository.getExploreExamples(6);
   });
+
+  app.get<{ Querystring: SearchQuery }>(
+    "/api/v1/search",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          required: ["q"],
+          properties: {
+            q: { type: "string", minLength: 1, maxLength: 500 },
+            limit: { type: "integer", minimum: 1, maximum: 50 },
+          },
+        },
+      },
+    },
+    async (request, reply): Promise<SearchResponse | ErrorResponse> => {
+      const query = request.query.q.trim();
+      if (query === "") {
+        reply.code(400);
+        return errorResponse("invalid_request", "Search query must not be blank");
+      }
+
+      let variantQuery;
+      try {
+        variantQuery = parseVariantQuery(
+          query,
+          release.manifest.builder.tile_size_bp,
+        );
+      } catch (error) {
+        if (error instanceof TypeError) {
+          reply.code(400);
+          return errorResponse("invalid_variant_query", error.message);
+        }
+        throw error;
+      }
+
+      const limit = request.query.limit ?? 20;
+      if (variantQuery !== null) {
+        const result = await repository.searchVariants(variantQuery, limit);
+        return {
+          kind: "variant",
+          genes: [],
+          variants: result.variants,
+          total: result.total,
+        };
+      }
+
+      const result = await repository.searchGenes(query, limit);
+      return {
+        kind: "gene",
+        genes: result.items,
+        variants: [],
+        total: result.total,
+      };
+    },
+  );
 
   app.get<{ Querystring: GeneSearchQuery }>(
     "/api/v1/genes",
