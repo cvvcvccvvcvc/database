@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "source-run-inventory.schema.json",
+  "title": "GAPH Browser source-run inventory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "pipeline",
+    "completion",
+    "provenance",
+    "counts",
+    "quality",
+    "strategies",
+    "sources",
+    "capabilities",
+    "tables",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "pipeline": { "const": "gaph_v2" },
+    "completion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage", "status", "success", "exit_status", "completed_at"],
+      "properties": {
+        "stage": { "const": "all" },
+        "status": { "const": "complete" },
+        "success": { "const": true },
+        "exit_status": { "const": 0 },
+        "completed_at": { "type": ["string", "null"] }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_manifest_sha256", "git_commit", "git_dirty"],
+      "properties": {
+        "run_manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "git_commit": { "type": ["string", "null"] },
+        "git_dirty": { "type": ["boolean", "null"] }
+      }
+    },
+    "counts": { "$ref": "#/$defs/scientific_counts" },
+    "quality": { "$ref": "#/$defs/quality_counts" },
+    "strategies": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_assembly",
+        "ncbi_datasets_versions",
+        "gnomad",
+        "clinvar",
+        "vep"
+      ],
+      "properties": {
+        "target_assembly": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accession", "name"],
+          "properties": {
+            "accession": { "type": ["string", "null"] },
+            "name": { "type": ["string", "null"] }
+          }
+        },
+        "ncbi_datasets_versions": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "gnomad": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["dataset", "api_url"],
+          "properties": {
+            "dataset": { "type": ["string", "null"] },
+            "api_url": { "type": ["string", "null"] }
+          }
+        },
+        "clinvar": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/portable_file" }
+          ]
+        },
+        "vep": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["release", "backend"],
+          "properties": {
+            "release": { "type": ["string", "null"] },
+            "backend": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bulk_vep",
+        "ortholog_evidence_summary",
+        "taxonomy_summary",
+        "exact_taxon_support"
+      ],
+      "properties": {
+        "bulk_vep": { "type": "boolean" },
+        "ortholog_evidence_summary": { "type": "boolean" },
+        "taxonomy_summary": { "type": "boolean" },
+        "exact_taxon_support": { "const": false }
+      }
+    },
+    "tables": {
+      "type": "array",
+      "minItems": 9,
+      "items": { "$ref": "#/$defs/table" }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/warning" }
+    }
+  },
+  "$defs": {
+    "scientific_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input_gene_count",
+        "target_gene_count",
+        "alignment_gene_count",
+        "alignment_task_count",
+        "variant_context_count",
+        "event_row_count",
+        "strategy_evidence_count"
+      ],
+      "properties": {
+        "input_gene_count": { "$ref": "#/$defs/nullable_count" },
+        "target_gene_count": { "$ref": "#/$defs/nullable_count" },
+        "alignment_gene_count": { "$ref": "#/$defs/nullable_count" },
+        "alignment_task_count": { "$ref": "#/$defs/nullable_count" },
+        "variant_context_count": { "$ref": "#/$defs/nullable_count" },
+        "event_row_count": { "$ref": "#/$defs/nullable_count" },
+        "strategy_evidence_count": { "$ref": "#/$defs/nullable_count" }
+      }
+    },
+    "quality_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fetch_failure_count",
+        "alignment_failure_count",
+        "annotation_failure_count",
+        "gnomad_region_failure_count"
+      ],
+      "properties": {
+        "fetch_failure_count": { "$ref": "#/$defs/nullable_count" },
+        "alignment_failure_count": { "$ref": "#/$defs/nullable_count" },
+        "annotation_failure_count": { "$ref": "#/$defs/nullable_count" },
+        "gnomad_region_failure_count": { "$ref": "#/$defs/nullable_count" }
+      }
+    },
+    "nullable_count": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "portable_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filename", "size_bytes", "mtime"],
+      "properties": {
+        "filename": { "type": ["string", "null"] },
+        "size_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "mtime": { "type": ["number", "null"] }
+      }
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "relative_path", "required", "size_bytes", "columns"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "relative_path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+        },
+        "required": { "type": "boolean" },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

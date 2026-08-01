@@ -1,5 +1,7 @@
 # Contracts
 
 This package owns versioned JSON Schemas shared by the Python data pipeline and
-the TypeScript API/web application. The first concrete schemas will be derived
-from the restored 590-gene run inventory rather than guessed in advance.
+the TypeScript API/web application. `source-run-inventory.schema.json` defines
+the portable result of validating a restored GAPH run.
+
+Generated TypeScript types will be added with the API implementation.

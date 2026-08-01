@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gaph-browser-data"
+version = "0.1.0"
+description = "Build immutable GAPH Browser data releases"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+gaph-data = "gaph_browser_data.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
