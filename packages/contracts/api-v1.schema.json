@@ -134,6 +134,21 @@
         "total": { "type": "integer", "minimum": 0 }
       }
     },
+    "exploreResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["genes", "variants"],
+      "properties": {
+        "genes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/gene" }
+        },
+        "variants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/variant" }
+        }
+      }
+    },
     "geneDetailResponse": {
       "type": "object",
       "additionalProperties": false,

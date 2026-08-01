@@ -3,6 +3,7 @@ import { Database, Dna, TriangleAlert } from "lucide-react";
 import {
   BrowserRouter,
   Link,
+  NavLink,
   Outlet,
   Route,
   Routes,
@@ -12,7 +13,9 @@ import { SearchForm } from "./components/SearchForm";
 import { formatInteger } from "./format";
 import { useApi } from "./hooks/useApi";
 import { GenePage } from "./pages/GenePage";
+import { AboutPage, ContactPage, HelpPage } from "./pages/InfoPages";
 import { SearchPage } from "./pages/SearchPage";
+import { StatsPage } from "./pages/StatsPage";
 import { VariantPage } from "./pages/VariantPage";
 
 export function App(): React.JSX.Element {
@@ -23,6 +26,10 @@ export function App(): React.JSX.Element {
           <Route index element={<SearchPage />} />
           <Route element={<GenePage />} path="genes/:geneId" />
           <Route element={<VariantPage />} path="variants/:variantKey" />
+          <Route element={<StatsPage />} path="stats" />
+          <Route element={<AboutPage />} path="about" />
+          <Route element={<HelpPage />} path="help" />
+          <Route element={<ContactPage />} path="contact" />
           <Route element={<NotFoundPage />} path="*" />
         </Route>
       </Routes>
@@ -43,14 +50,35 @@ function AppShell(): React.JSX.Element {
             </span>
             <span>GAPH Browser</span>
           </Link>
+          <nav aria-label="Primary navigation" className="primary-nav">
+            <NavItem label="Browse" to="/" />
+            <NavItem label="Stats" to="/stats" />
+            <NavItem label="About" to="/about" />
+            <NavItem label="Help" to="/help" />
+            <NavItem label="Contact" to="/contact" />
+          </nav>
           <SearchForm />
         </div>
       </header>
       <ReleaseStrip release={release} />
       <main className="page-content">
-        <Outlet />
+        <Outlet context={release} />
       </main>
     </div>
+  );
+}
+
+function NavItem({ label, to }: { label: string; to: string }): React.JSX.Element {
+  return (
+    <NavLink
+      className={({ isActive }) =>
+        isActive ? "primary-nav-link is-active" : "primary-nav-link"
+      }
+      end={to === "/"}
+      to={to}
+    >
+      {label}
+    </NavLink>
   );
 }
 

@@ -4,6 +4,7 @@ import Fastify, {
 } from "fastify";
 import type {
   ErrorResponse,
+  ExploreResponse,
   GeneDetailResponse,
   VariantDetailResponse,
 } from "@gaph-browser/contracts/api";
@@ -44,6 +45,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   app.get("/api/v1/release", async () => release.summary);
+
+  app.get("/api/v1/explore", async (): Promise<ExploreResponse> => {
+    return repository.getExploreExamples(6);
+  });
 
   app.get<{ Querystring: GeneSearchQuery }>(
     "/api/v1/genes",

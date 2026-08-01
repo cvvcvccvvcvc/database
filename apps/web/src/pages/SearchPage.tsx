@@ -1,5 +1,10 @@
-import type { GeneSearchResponse } from "@gaph-browser/contracts/api";
-import { ArrowUpRight, Search } from "lucide-react";
+import type {
+  ExploreResponse,
+  Gene,
+  GeneSearchResponse,
+  Variant,
+} from "@gaph-browser/contracts/api";
+import { ArrowUpRight } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ErrorState, LoadingState } from "../components/RequestState";
@@ -14,13 +19,7 @@ export function SearchPage(): React.JSX.Element {
   );
 
   if (query === "") {
-    return (
-      <section className="search-empty">
-        <Search aria-hidden="true" size={34} strokeWidth={1.5} />
-        <h1>Gene search</h1>
-        <p>Symbol, Entrez Gene ID, or gene description</p>
-      </section>
-    );
+    return <ExploreHome />;
   }
 
   return (
@@ -36,6 +35,97 @@ export function SearchPage(): React.JSX.Element {
       {state.status === "success" && (
         <SearchResults query={query} result={state.data} />
       )}
+    </section>
+  );
+}
+
+function ExploreHome(): React.JSX.Element {
+  const state = useApi<ExploreResponse>("/api/v1/explore");
+
+  return (
+    <div className="home-page">
+      <header className="home-heading">
+        <p className="section-kicker">Current GAPH release</p>
+        <h1>Explore genes and normalized variants</h1>
+        <p>
+          Comparative ortholog evidence on the GRCh38 target assembly.
+        </p>
+      </header>
+
+      {state.status === "loading" && <LoadingState label="Loading examples" />}
+      {state.status === "error" && <ErrorState error={state.error} />}
+      {state.status === "success" && (
+        <>
+          <GeneExamples genes={state.data.genes} />
+          <VariantExamples variants={state.data.variants} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function GeneExamples({ genes }: { genes: Gene[] }): React.JSX.Element {
+  return (
+    <section aria-labelledby="example-genes-title" className="example-section">
+      <div className="section-heading-row">
+        <div>
+          <p className="section-kicker">Release examples</p>
+          <h2 id="example-genes-title">Genes</h2>
+        </div>
+        <span>{genes.length} shown</span>
+      </div>
+      <div className="gene-example-grid">
+        {genes.map((gene) => (
+          <Link
+            aria-label={`Open gene ${gene.symbol ?? gene.geneId}`}
+            className="gene-example"
+            key={gene.geneId}
+            to={`/genes/${gene.geneId}`}
+          >
+            <div className="gene-example-title">
+              <strong>{gene.symbol ?? gene.geneId}</strong>
+              <ArrowUpRight aria-hidden="true" size={18} />
+            </div>
+            <p>{gene.description ?? "No description"}</p>
+            <div className="gene-example-meta">
+              <span className="mono">Entrez {gene.geneId}</span>
+              <span className="mono">
+                {formatLocus(gene.chromosome, gene.start1, gene.end1)}
+              </span>
+            </div>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function VariantExamples({ variants }: { variants: Variant[] }): React.JSX.Element {
+  return (
+    <section aria-labelledby="example-variants-title" className="example-section">
+      <div className="section-heading-row">
+        <div>
+          <p className="section-kicker">Normalized alleles</p>
+          <h2 id="example-variants-title">Variants</h2>
+        </div>
+        <span>{variants.length} shown</span>
+      </div>
+      <div className="variant-example-list">
+        {variants.map((variant) => (
+          <Link
+            aria-label={`Open variant ${variant.variantKey}`}
+            className="variant-example"
+            key={variant.variantKey}
+            to={`/variants/${encodeURIComponent(variant.variantKey)}`}
+          >
+            <span className="mono">{variant.variantKey}</span>
+            <span className="event-type">
+              {variant.eventType}
+            </span>
+            <ArrowUpRight aria-hidden="true" size={17} />
+          </Link>
+        ))}
+      </div>
     </section>
   );
 }

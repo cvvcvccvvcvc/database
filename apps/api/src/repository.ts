@@ -1,5 +1,6 @@
 import { DuckDBInstance } from "@duckdb/node-api";
 import type {
+  ExploreResponse,
   Gene,
   GeneSearchResponse,
   Variant,
@@ -35,6 +36,37 @@ export class ReleaseRepository {
 
   close(): void {
     this.instance.closeSync();
+  }
+
+  async getExploreExamples(limit: number): Promise<ExploreResponse> {
+    const connection = await this.instance.connect();
+    try {
+      const genes = await readRows(
+        connection,
+        `
+        SELECT ${geneSelect()}
+        FROM ${this.relations.genes}
+        ORDER BY try_cast(gene_id AS UBIGINT), gene_id
+        LIMIT $limit
+        `,
+        { limit },
+      );
+      const variants = await readRows(
+        connection,
+        `
+        SELECT ${variantSelect()}
+        FROM ${this.relations.variants}
+        LIMIT $limit
+        `,
+        { limit },
+      );
+      return {
+        genes: genes.map(geneFromRow),
+        variants: variants.map(variantFromRow),
+      };
+    } finally {
+      connection.closeSync();
+    }
   }
 
   async searchGenes(query: string, limit: number): Promise<GeneSearchResponse> {

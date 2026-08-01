@@ -1,4 +1,5 @@
 import type {
+  ExploreResponse,
   Gene,
   GeneDetailResponse,
   GeneSearchResponse,
@@ -55,6 +56,35 @@ describe("GAPH Browser", () => {
     window.history.pushState({}, "", "/");
   });
 
+  it("shows release examples and opens database statistics", async () => {
+    mockApi();
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Explore genes and normalized variants",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open gene BRCA1" }),
+    ).toHaveAttribute("href", "/genes/672");
+    expect(
+      screen.getByRole("link", { name: `Open variant ${variant.variantKey}` }),
+    ).toHaveAttribute(
+      "href",
+      `/variants/${encodeURIComponent(variant.variantKey)}`,
+    );
+
+    await user.click(screen.getByRole("link", { name: "Stats" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Statistics" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("699,143")).toBeInTheDocument();
+  });
+
   it("searches genes and opens a gene with variants", async () => {
     mockApi();
     window.history.pushState({}, "", "/?q=BRCA1");
@@ -102,6 +132,7 @@ describe("GAPH Browser", () => {
 });
 
 function mockApi(): void {
+  const explore: ExploreResponse = { genes: [gene], variants: [variant] };
   const search: GeneSearchResponse = { items: [gene], total: 1 };
   const geneDetail: GeneDetailResponse = {
     gene,
@@ -115,6 +146,7 @@ function mockApi(): void {
     vi.fn(async (input: string | URL | Request) => {
       const path = typeof input === "string" ? input : input.toString();
       if (path === "/api/v1/release") return jsonResponse(release);
+      if (path === "/api/v1/explore") return jsonResponse(explore);
       if (path.startsWith("/api/v1/genes?q=")) return jsonResponse(search);
       if (path.startsWith("/api/v1/genes/672")) return jsonResponse(geneDetail);
       if (path.startsWith("/api/v1/variants/")) return jsonResponse(variantDetail);

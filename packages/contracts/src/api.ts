@@ -54,6 +54,11 @@ export interface GeneSearchResponse {
   total: number;
 }
 
+export interface ExploreResponse {
+  genes: Gene[];
+  variants: Variant[];
+}
+
 export interface GeneDetailResponse {
   gene: Gene;
   variants: Variant[];

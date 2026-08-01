@@ -31,6 +31,16 @@ test("serves the first release, gene, and variant API slice", async (context) =>
   assertContract("releaseResponse", releasePayload);
   assert.equal(releasePayload.releaseId, "test-release");
 
+  const exploreResponse = await app.inject({
+    method: "GET",
+    url: "/api/v1/explore",
+  });
+  assert.equal(exploreResponse.statusCode, 200);
+  const explorePayload = exploreResponse.json();
+  assertContract("exploreResponse", explorePayload);
+  assert.equal(explorePayload.genes[0].geneId, "672");
+  assert.equal(explorePayload.variants[0].variantKey, "17:43050000:A>G");
+
   const searchResponse = await app.inject({
     method: "GET",
     url: "/api/v1/genes?q=BRCA",
