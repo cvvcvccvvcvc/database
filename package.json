@@ -6,8 +6,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "pnpm --filter @gaph-browser/api build",
-    "test": "pnpm --filter @gaph-browser/api test",
-    "typecheck": "pnpm --filter @gaph-browser/api typecheck"
+    "build": "pnpm --filter @gaph-browser/api build && pnpm --filter @gaph-browser/web build",
+    "test": "pnpm --filter @gaph-browser/api test && pnpm --filter @gaph-browser/web test",
+    "typecheck": "pnpm --filter @gaph-browser/api typecheck && pnpm --filter @gaph-browser/web typecheck"
   }
 }

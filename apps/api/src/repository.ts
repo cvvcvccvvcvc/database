@@ -1,7 +1,11 @@
 import { DuckDBInstance } from "@duckdb/node-api";
+import type {
+  Gene,
+  GeneSearchResponse,
+  Variant,
+} from "@gaph-browser/contracts/api";
 
 import type { LoadedRelease } from "./release.js";
-import type { Gene, GeneSearchResponse, Variant } from "./types.js";
 
 const VARIANT_KEY_PATTERN = /^([^:]+):([1-9][0-9]*):([^>]+)>(.+)$/;
 

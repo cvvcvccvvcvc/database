@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./api": "./src/api.ts",
     "./api-v1.schema.json": "./api-v1.schema.json",
     "./release-manifest.schema.json": "./release-manifest.schema.json",
     "./source-run-inventory.schema.json": "./source-run-inventory.schema.json"

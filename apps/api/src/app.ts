@@ -2,14 +2,14 @@ import Fastify, {
   type FastifyError,
   type FastifyInstance,
 } from "fastify";
-
-import { loadRelease } from "./release.js";
-import { ReleaseRepository } from "./repository.js";
 import type {
   ErrorResponse,
   GeneDetailResponse,
   VariantDetailResponse,
-} from "./types.js";
+} from "@gaph-browser/contracts/api";
+
+import { loadRelease } from "./release.js";
+import { ReleaseRepository } from "./repository.js";
 
 interface BuildAppOptions {
   releaseDir: string;

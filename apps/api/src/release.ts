@@ -7,9 +7,8 @@ import releaseManifestSchema from "@gaph-browser/contracts/release-manifest.sche
 import sourceRunSchema from "@gaph-browser/contracts/source-run-inventory.schema.json" with {
   type: "json",
 };
+import type { ReleaseSummary } from "@gaph-browser/contracts/api";
 import { Ajv2020 } from "ajv/dist/2020.js";
-
-import type { ReleaseSummary } from "./types.js";
 
 const REQUIRED_TABLES = ["genes", "variants", "gene_variants"] as const;
 
