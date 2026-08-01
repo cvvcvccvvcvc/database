@@ -19,5 +19,6 @@ See [Architecture](docs/architecture.md) and
 ## Status
 
 Completed-run validation and the first bounded-memory Parquet release slice
-(`genes`, `variants`, and `gene_variants`) are implemented. The next milestone
-is a read-only API vertical slice over a generated release.
+(`genes`, `variants`, and `gene_variants`) are implemented. A typed, read-only
+API now serves release metadata, gene search/detail, and variant detail. The
+next milestone is the first web interface over these endpoints.

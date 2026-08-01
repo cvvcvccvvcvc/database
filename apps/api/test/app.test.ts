@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { appendFile, mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import apiSchema from "@gaph-browser/contracts/api-v1.schema.json" with {
+  type: "json",
+};
+import { Ajv2020 } from "ajv/dist/2020.js";
+
+import { buildApp } from "../src/app.js";
+import { loadRelease } from "../src/release.js";
+import { createTestRelease } from "./release-fixture.js";
+
+test("serves the first release, gene, and variant API slice", async (context) => {
+  const temporary = await mkdtemp(path.join(os.tmpdir(), "gaph-api-"));
+  const release = await createTestRelease(temporary);
+  const app = await buildApp({ releaseDir: release });
+  context.after(async () => {
+    await app.close();
+    await rm(temporary, { recursive: true, force: true });
+  });
+
+  const releaseResponse = await app.inject({
+    method: "GET",
+    url: "/api/v1/release",
+  });
+  assert.equal(releaseResponse.statusCode, 200);
+  const releasePayload = releaseResponse.json();
+  assertContract("releaseResponse", releasePayload);
+  assert.equal(releasePayload.releaseId, "test-release");
+
+  const searchResponse = await app.inject({
+    method: "GET",
+    url: "/api/v1/genes?q=BRCA",
+  });
+  assert.equal(searchResponse.statusCode, 200);
+  const searchPayload = searchResponse.json();
+  assertContract("geneSearchResponse", searchPayload);
+  assert.equal(searchPayload.total, 1);
+  assert.equal(searchPayload.items[0].geneId, "672");
+
+  const geneResponse = await app.inject({
+    method: "GET",
+    url: "/api/v1/genes/672?limit=10&offset=0",
+  });
+  assert.equal(geneResponse.statusCode, 200);
+  const genePayload = geneResponse.json();
+  assertContract("geneDetailResponse", genePayload);
+  assert.equal(genePayload.gene.symbol, "BRCA1");
+  assert.equal(genePayload.pagination.total, 1);
+  assert.equal(genePayload.variants[0].variantKey, "17:43050000:A>G");
+
+  const variantResponse = await app.inject({
+    method: "GET",
+    url: `/api/v1/variants/${encodeURIComponent("17:43050000:A>G")}`,
+  });
+  assert.equal(variantResponse.statusCode, 200);
+  const variantPayload = variantResponse.json();
+  assertContract("variantDetailResponse", variantPayload);
+  assert.equal(variantPayload.variant.position1, 43_050_000);
+  assert.equal(variantPayload.genes[0].geneId, "672");
+});
+
+test("returns stable client errors", async (context) => {
+  const temporary = await mkdtemp(path.join(os.tmpdir(), "gaph-api-errors-"));
+  const release = await createTestRelease(temporary);
+  const app = await buildApp({ releaseDir: release });
+  context.after(async () => {
+    await app.close();
+    await rm(temporary, { recursive: true, force: true });
+  });
+
+  const missingGene = await app.inject({
+    method: "GET",
+    url: "/api/v1/genes/999999",
+  });
+  assert.equal(missingGene.statusCode, 404);
+  assertContract("errorResponse", missingGene.json());
+  assert.equal(missingGene.json().error.code, "gene_not_found");
+
+  const invalidVariant = await app.inject({
+    method: "GET",
+    url: "/api/v1/variants/not-a-variant",
+  });
+  assert.equal(invalidVariant.statusCode, 400);
+  assertContract("errorResponse", invalidVariant.json());
+  assert.equal(invalidVariant.json().error.code, "invalid_variant");
+
+  const invalidSearch = await app.inject({
+    method: "GET",
+    url: "/api/v1/genes",
+  });
+  assert.equal(invalidSearch.statusCode, 400);
+  assertContract("errorResponse", invalidSearch.json());
+
+  const blankSearch = await app.inject({
+    method: "GET",
+    url: "/api/v1/genes?q=%20%20%20",
+  });
+  assert.equal(blankSearch.statusCode, 400);
+  assert.equal(blankSearch.json().error.code, "invalid_request");
+});
+
+test("rejects release files changed after publication", async (context) => {
+  const temporary = await mkdtemp(path.join(os.tmpdir(), "gaph-api-release-"));
+  const release = await createTestRelease(temporary);
+  context.after(async () => {
+    await rm(temporary, { recursive: true, force: true });
+  });
+
+  await appendFile(path.join(release, "genes.parquet"), "changed");
+  await assert.rejects(
+    loadRelease(release),
+    /Release table size changed for genes/,
+  );
+});
+
+function assertContract(definition: string, payload: unknown): void {
+  const ajv = new Ajv2020({ strict: true });
+  ajv.addSchema(apiSchema);
+  const validate = ajv.getSchema(`api-v1.schema.json#/$defs/${definition}`);
+  assert.notEqual(validate, undefined);
+  assert.equal(validate?.(payload), true, JSON.stringify(validate?.errors));
+}

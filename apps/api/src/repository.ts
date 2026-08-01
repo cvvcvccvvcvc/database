@@ -1,0 +1,331 @@
+import { DuckDBInstance } from "@duckdb/node-api";
+
+import type { LoadedRelease } from "./release.js";
+import type { Gene, GeneSearchResponse, Variant } from "./types.js";
+
+const VARIANT_KEY_PATTERN = /^([^:]+):([1-9][0-9]*):([^>]+)>(.+)$/;
+
+export interface VariantLocation {
+  chromosome: string;
+  tileId: number;
+}
+
+export class ReleaseRepository {
+  private constructor(
+    private readonly instance: DuckDBInstance,
+    private readonly release: LoadedRelease,
+    private readonly relations: Record<"genes" | "variants" | "geneVariants", string>,
+  ) {}
+
+  static async open(release: LoadedRelease): Promise<ReleaseRepository> {
+    const instance = await DuckDBInstance.create(":memory:", {
+      threads: "4",
+      memory_limit: "1GB",
+    });
+    return new ReleaseRepository(instance, release, {
+      genes: parquetRelation(release.files.genes),
+      variants: parquetRelation(release.files.variants),
+      geneVariants: parquetRelation(release.files.gene_variants),
+    });
+  }
+
+  close(): void {
+    this.instance.closeSync();
+  }
+
+  async searchGenes(query: string, limit: number): Promise<GeneSearchResponse> {
+    const escaped = escapeLike(query);
+    const filterValues = {
+      query,
+      contains: `%${escaped}%`,
+    };
+    const listValues = {
+      ...filterValues,
+      prefix: `${escaped}%`,
+      limit,
+    };
+    const where = `
+      gene_id = $query
+      OR symbol ILIKE $contains ESCAPE '\\'
+      OR description ILIKE $contains ESCAPE '\\'
+    `;
+    const connection = await this.instance.connect();
+    try {
+      const totalRows = await readRows(
+        connection,
+        `SELECT count(*) AS total FROM ${this.relations.genes} WHERE ${where}`,
+        filterValues,
+      );
+      const rows = await readRows(
+        connection,
+        `
+        SELECT ${geneSelect()}
+        FROM ${this.relations.genes}
+        WHERE ${where}
+        ORDER BY
+          CASE
+            WHEN gene_id = $query THEN 0
+            WHEN upper(symbol) = upper($query) THEN 1
+            WHEN symbol ILIKE $prefix ESCAPE '\\' THEN 2
+            ELSE 3
+          END,
+          symbol NULLS LAST,
+          try_cast(gene_id AS UBIGINT),
+          gene_id
+        LIMIT $limit
+        `,
+        listValues,
+      );
+      return {
+        items: rows.map(geneFromRow),
+        total: integerValue(totalRows[0], "total"),
+      };
+    } finally {
+      connection.closeSync();
+    }
+  }
+
+  async getGene(geneId: string): Promise<Gene | null> {
+    const connection = await this.instance.connect();
+    try {
+      const rows = await readRows(
+        connection,
+        `SELECT ${geneSelect()} FROM ${this.relations.genes} WHERE gene_id = $geneId`,
+        { geneId },
+      );
+      return rows[0] === undefined ? null : geneFromRow(rows[0]);
+    } finally {
+      connection.closeSync();
+    }
+  }
+
+  async getGeneVariants(
+    gene: Gene,
+    limit: number,
+    offset: number,
+  ): Promise<{ variants: Variant[]; total: number }> {
+    const filterValues = {
+      geneId: gene.geneId,
+      chromosome: gene.chromosome,
+    };
+    const listValues = {
+      ...filterValues,
+      limit,
+      offset,
+    };
+    const connection = await this.instance.connect();
+    try {
+      const totalRows = await readRows(
+        connection,
+        `
+        SELECT count(*) AS total
+        FROM ${this.relations.geneVariants}
+        WHERE gene_id = $geneId AND chromosome = $chromosome
+        `,
+        filterValues,
+      );
+      const rows = await readRows(
+        connection,
+        `
+        SELECT ${variantSelect("variant")}
+        FROM ${this.relations.geneVariants} AS context
+        JOIN ${this.relations.variants} AS variant USING (variant_key)
+        WHERE context.gene_id = $geneId
+          AND context.chromosome = $chromosome
+        ORDER BY variant.position1, variant.ref, variant.alt, variant.variant_key
+        LIMIT $limit OFFSET $offset
+        `,
+        listValues,
+      );
+      return {
+        variants: rows.map(variantFromRow),
+        total: integerValue(totalRows[0], "total"),
+      };
+    } finally {
+      connection.closeSync();
+    }
+  }
+
+  async getVariant(variantKey: string): Promise<Variant | null> {
+    const location = this.variantLocation(variantKey);
+    const connection = await this.instance.connect();
+    try {
+      const rows = await readRows(
+        connection,
+        `
+        SELECT ${variantSelect()}
+        FROM ${this.relations.variants}
+        WHERE variant_key = $variantKey
+          AND chromosome = $chromosome
+          AND tile_id = $tileId
+        `,
+        { variantKey, ...location },
+      );
+      return rows[0] === undefined ? null : variantFromRow(rows[0]);
+    } finally {
+      connection.closeSync();
+    }
+  }
+
+  async getVariantGenes(variantKey: string): Promise<Gene[]> {
+    const location = this.variantLocation(variantKey);
+    const connection = await this.instance.connect();
+    try {
+      const rows = await readRows(
+        connection,
+        `
+        SELECT ${geneSelect("gene")}
+        FROM ${this.relations.geneVariants} AS context
+        JOIN ${this.relations.genes} AS gene USING (gene_id)
+        WHERE context.variant_key = $variantKey
+          AND context.chromosome = $chromosome
+          AND context.tile_id = $tileId
+        ORDER BY try_cast(gene.gene_id AS UBIGINT), gene.gene_id
+        `,
+        { variantKey, ...location },
+      );
+      return rows.map(geneFromRow);
+    } finally {
+      connection.closeSync();
+    }
+  }
+
+  variantLocation(variantKey: string): VariantLocation {
+    const match = VARIANT_KEY_PATTERN.exec(variantKey);
+    if (match === null) {
+      throw new TypeError("Variant must use chrom:position:REF>ALT format");
+    }
+    const chromosome = match[1];
+    const position1 = Number(match[2]);
+    if (
+      chromosome === undefined ||
+      !Number.isSafeInteger(position1) ||
+      position1 < 1
+    ) {
+      throw new TypeError("Variant contains an invalid genomic position");
+    }
+    return {
+      chromosome,
+      tileId: Math.floor((position1 - 1) / this.release.manifest.builder.tile_size_bp),
+    };
+  }
+}
+
+type QueryValues = Record<string, string | number>;
+
+interface QueryConnection {
+  runAndReadAll(
+    sql: string,
+    values?: QueryValues,
+  ): Promise<{ getRowObjectsJson(): Record<string, unknown>[] }>;
+}
+
+async function readRows(
+  connection: QueryConnection,
+  sql: string,
+  values?: QueryValues,
+): Promise<Record<string, unknown>[]> {
+  const reader = await connection.runAndReadAll(sql, values);
+  return reader.getRowObjectsJson();
+}
+
+function geneSelect(alias?: string): string {
+  const prefix = alias === undefined ? "" : `${alias}.`;
+  return `
+    ${prefix}gene_id,
+    ${prefix}symbol,
+    ${prefix}description,
+    ${prefix}gene_type,
+    ${prefix}chromosome,
+    ${prefix}genomic_accession,
+    ${prefix}start1::INTEGER AS start1,
+    ${prefix}end1::INTEGER AS end1,
+    ${prefix}orientation,
+    ${prefix}sequence_length::INTEGER AS sequence_length,
+    ${prefix}ensembl_gene_ids
+  `;
+}
+
+function variantSelect(alias?: string): string {
+  const prefix = alias === undefined ? "" : `${alias}.`;
+  return `
+    ${prefix}variant_key,
+    ${prefix}chromosome,
+    ${prefix}position1::INTEGER AS position1,
+    ${prefix}ref,
+    ${prefix}alt,
+    ${prefix}event_type
+  `;
+}
+
+function geneFromRow(row: Record<string, unknown>): Gene {
+  return {
+    geneId: stringValue(row, "gene_id"),
+    symbol: nullableString(row, "symbol"),
+    description: nullableString(row, "description"),
+    geneType: nullableString(row, "gene_type"),
+    chromosome: stringValue(row, "chromosome"),
+    genomicAccession: nullableString(row, "genomic_accession"),
+    start1: integerValue(row, "start1"),
+    end1: integerValue(row, "end1"),
+    orientation: nullableString(row, "orientation"),
+    sequenceLength: integerValue(row, "sequence_length"),
+    ensemblGeneIds: nullableString(row, "ensembl_gene_ids"),
+  };
+}
+
+function variantFromRow(row: Record<string, unknown>): Variant {
+  return {
+    variantKey: stringValue(row, "variant_key"),
+    chromosome: stringValue(row, "chromosome"),
+    position1: integerValue(row, "position1"),
+    ref: stringValue(row, "ref"),
+    alt: stringValue(row, "alt"),
+    eventType: stringValue(row, "event_type"),
+  };
+}
+
+function parquetRelation(files: string[]): string {
+  const paths = files.map(sqlString).join(", ");
+  return `read_parquet([${paths}], hive_partitioning = false)`;
+}
+
+function sqlString(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function escapeLike(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+}
+
+function stringValue(row: Record<string, unknown>, key: string): string {
+  const value = row[key];
+  if (typeof value !== "string" || value.length === 0) {
+    throw new TypeError(`DuckDB returned an invalid ${key}`);
+  }
+  return value;
+}
+
+function nullableString(
+  row: Record<string, unknown>,
+  key: string,
+): string | null {
+  const value = row[key];
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== "string") {
+    throw new TypeError(`DuckDB returned an invalid ${key}`);
+  }
+  return value || null;
+}
+
+function integerValue(row: Record<string, unknown> | undefined, key: string): number {
+  const value = row?.[key];
+  const number =
+    typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof number !== "number" || !Number.isSafeInteger(number)) {
+    throw new TypeError(`DuckDB returned an invalid ${key}`);
+  }
+  return number;
+}

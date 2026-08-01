@@ -1,0 +1,11 @@
+{
+  "name": "@gaph-browser/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./api-v1.schema.json": "./api-v1.schema.json",
+    "./release-manifest.schema.json": "./release-manifest.schema.json",
+    "./source-run-inventory.schema.json": "./source-run-inventory.schema.json"
+  }
+}

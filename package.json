@@ -1,0 +1,13 @@
+{
+  "name": "gaph-browser",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "pnpm --filter @gaph-browser/api build",
+    "test": "pnpm --filter @gaph-browser/api test",
+    "typecheck": "pnpm --filter @gaph-browser/api typecheck"
+  }
+}

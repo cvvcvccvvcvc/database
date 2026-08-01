@@ -45,6 +45,11 @@ fixed gene, variant, search, and release endpoints. SQL and storage paths stay
 inside the API data-access module. The API does not contain release-building
 logic.
 
+At startup it validates the release manifest, rejects paths outside the
+release directory, and verifies each table's recorded file count and byte
+size. Full checksums remain available for an explicit release audit rather
+than being recomputed on every server start.
+
 ### Web
 
 The React application consumes only typed API responses. It owns navigation,

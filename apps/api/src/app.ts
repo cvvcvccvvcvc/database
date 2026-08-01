@@ -1,0 +1,171 @@
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+} from "fastify";
+
+import { loadRelease } from "./release.js";
+import { ReleaseRepository } from "./repository.js";
+import type {
+  ErrorResponse,
+  GeneDetailResponse,
+  VariantDetailResponse,
+} from "./types.js";
+
+interface BuildAppOptions {
+  releaseDir: string;
+  logger?: boolean;
+}
+
+interface GeneSearchQuery {
+  q: string;
+  limit?: number;
+}
+
+interface GeneParams {
+  geneId: string;
+}
+
+interface GeneDetailQuery {
+  limit?: number;
+  offset?: number;
+}
+
+interface VariantParams {
+  variantKey: string;
+}
+
+export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
+  const release = await loadRelease(options.releaseDir);
+  const repository = await ReleaseRepository.open(release);
+  const app = Fastify({ logger: options.logger ?? false });
+
+  app.addHook("onClose", async () => {
+    repository.close();
+  });
+
+  app.get("/api/v1/release", async () => release.summary);
+
+  app.get<{ Querystring: GeneSearchQuery }>(
+    "/api/v1/genes",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          required: ["q"],
+          properties: {
+            q: { type: "string", minLength: 1, maxLength: 100 },
+            limit: { type: "integer", minimum: 1, maximum: 50 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const query = request.query.q.trim();
+      if (query === "") {
+        reply.code(400);
+        return errorResponse("invalid_request", "Gene query must not be blank");
+      }
+      return repository.searchGenes(query, request.query.limit ?? 20);
+    },
+  );
+
+  app.get<{ Params: GeneParams; Querystring: GeneDetailQuery }>(
+    "/api/v1/genes/:geneId",
+    {
+      schema: {
+        params: {
+          type: "object",
+          additionalProperties: false,
+          required: ["geneId"],
+          properties: {
+            geneId: { type: "string", minLength: 1, maxLength: 32 },
+          },
+        },
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            limit: { type: "integer", minimum: 1, maximum: 200 },
+            offset: { type: "integer", minimum: 0, maximum: 10_000_000 },
+          },
+        },
+      },
+    },
+    async (request, reply): Promise<GeneDetailResponse | ErrorResponse> => {
+      const gene = await repository.getGene(request.params.geneId);
+      if (gene === null) {
+        reply.code(404);
+        return errorResponse("gene_not_found", "Gene was not found in this release");
+      }
+      const limit = request.query.limit ?? 50;
+      const offset = request.query.offset ?? 0;
+      const page = await repository.getGeneVariants(gene, limit, offset);
+      return {
+        gene,
+        variants: page.variants,
+        pagination: { total: page.total, limit, offset },
+      };
+    },
+  );
+
+  app.get<{ Params: VariantParams }>(
+    "/api/v1/variants/:variantKey",
+    {
+      schema: {
+        params: {
+          type: "object",
+          additionalProperties: false,
+          required: ["variantKey"],
+          properties: {
+            variantKey: { type: "string", minLength: 1, maxLength: 500 },
+          },
+        },
+      },
+    },
+    async (request, reply): Promise<VariantDetailResponse | ErrorResponse> => {
+      let variant;
+      try {
+        variant = await repository.getVariant(request.params.variantKey);
+      } catch (error) {
+        if (error instanceof TypeError) {
+          reply.code(400);
+          return errorResponse("invalid_variant", error.message);
+        }
+        throw error;
+      }
+      if (variant === null) {
+        reply.code(404);
+        return errorResponse(
+          "variant_not_found",
+          "Variant was not found in this release",
+        );
+      }
+      return {
+        variant,
+        genes: await repository.getVariantGenes(request.params.variantKey),
+      };
+    },
+  );
+
+  app.setNotFoundHandler(async (_request, reply) => {
+    reply.code(404);
+    return errorResponse("route_not_found", "API route was not found");
+  });
+
+  app.setErrorHandler<FastifyError>(async (error, request, reply) => {
+    if (error.validation !== undefined) {
+      reply.code(400);
+      return errorResponse("invalid_request", error.message);
+    }
+    request.log.error(error);
+    reply.code(500);
+    return errorResponse("internal_error", "The request could not be completed");
+  });
+
+  return app;
+}
+
+function errorResponse(code: string, message: string): ErrorResponse {
+  return { error: { code, message } };
+}
