@@ -1,4 +1,5 @@
 import { DuckDBInstance } from "@duckdb/node-api";
+import path from "node:path";
 import type {
   ExploreResponse,
   Gene,
@@ -11,6 +12,12 @@ import type {
 import type { LoadedRelease } from "./release.js";
 
 const VARIANT_KEY_PATTERN = /^([^:]+):([1-9][0-9]*):([^>]+)>(.+)$/;
+type PartitionedTable = "variants" | "gene_variants" | "annotations" | "strategy_evidence";
+interface PartitionIndex {
+  byTable: Map<PartitionedTable, string[]>;
+  byLocation: Map<string, string[]>;
+  byShardLocation: Map<string, string[]>;
+}
 
 export interface VariantLocation {
   chromosome: string;
@@ -29,11 +36,12 @@ export class ReleaseRepository {
     private readonly release: LoadedRelease,
     private readonly relations: {
       genes: string;
-      variants: string;
-      geneVariants: string;
+      variants: string | null;
+      geneVariants: string | null;
       annotations: string | null;
       strategyEvidence: string | null;
     },
+    private readonly partitionFiles: PartitionIndex | null,
   ) {}
 
   static async open(release: LoadedRelease): Promise<ReleaseRepository> {
@@ -41,13 +49,27 @@ export class ReleaseRepository {
       threads: "4",
       memory_limit: "1GB",
     });
+    const partitionFiles = release.kind === "legacy"
+      ? null
+      : await loadPartitionFiles(
+          instance,
+          release.partitionCatalog,
+          release.databaseRoot,
+        );
+    const genes = release.kind === "legacy" ? release.files.genes : [release.genes];
     return new ReleaseRepository(instance, release, {
-      genes: parquetRelation(release.files.genes),
-      variants: parquetRelation(release.files.variants),
-      geneVariants: parquetRelation(release.files.gene_variants),
-      annotations: optionalParquetRelation(release.files.annotations),
-      strategyEvidence: optionalParquetRelation(release.files.strategy_evidence),
-    });
+      genes: parquetRelation(genes),
+      variants: release.kind === "legacy" ? parquetRelation(release.files.variants) : null,
+      geneVariants: release.kind === "legacy"
+        ? parquetRelation(release.files.gene_variants)
+        : null,
+      annotations: release.kind === "legacy"
+        ? optionalParquetRelation(release.files.annotations)
+        : null,
+      strategyEvidence: release.kind === "legacy"
+        ? optionalParquetRelation(release.files.strategy_evidence)
+        : null,
+    }, partitionFiles);
   }
 
   close(): void {
@@ -70,8 +92,9 @@ export class ReleaseRepository {
       const variants = await readRows(
         connection,
         `
-        SELECT ${variantSelect()}
-        FROM ${this.relations.variants}
+        SELECT DISTINCT ${variantSelect()}
+        FROM ${this.exampleRelation("variants")}
+        ORDER BY variant_key
         LIMIT $limit
         `,
         { limit },
@@ -157,8 +180,8 @@ export class ReleaseRepository {
       const totalRows = await readRows(
         connection,
         `
-        SELECT count(*) AS total
-        FROM ${this.relations.variants}
+        SELECT count(DISTINCT variant_key) AS total
+        FROM ${this.tableRelation("variants", query.chromosome, [query.tileId])}
         WHERE chromosome = $chromosome
           AND tile_id = $tileId
           AND position1 = $position1
@@ -169,8 +192,8 @@ export class ReleaseRepository {
       const rows = await readRows(
         connection,
         `
-        SELECT ${variantSelect()}
-        FROM ${this.relations.variants}
+        SELECT DISTINCT ${variantSelect()}
+        FROM ${this.tableRelation("variants", query.chromosome, [query.tileId])}
         WHERE chromosome = $chromosome
           AND tile_id = $tileId
           AND position1 = $position1
@@ -208,6 +231,10 @@ export class ReleaseRepository {
     limit: number,
     offset: number,
   ): Promise<{ variants: Variant[]; total: number }> {
+    const shardId = await this.geneShardId(gene.geneId);
+    const tiles = tileRange(gene.start1, gene.end1, this.release.manifest.builder.tile_size_bp);
+    const geneVariants = this.tableRelation("gene_variants", gene.chromosome, tiles, shardId);
+    const variants = this.tableRelation("variants", gene.chromosome, tiles, shardId);
     const filterValues = {
       geneId: gene.geneId,
       chromosome: gene.chromosome,
@@ -223,7 +250,7 @@ export class ReleaseRepository {
         connection,
         `
         SELECT count(*) AS total
-        FROM ${this.relations.geneVariants}
+        FROM ${geneVariants}
         WHERE gene_id = $geneId AND chromosome = $chromosome
         `,
         filterValues,
@@ -232,8 +259,8 @@ export class ReleaseRepository {
         connection,
         `
         SELECT ${variantSelect("variant")}
-        FROM ${this.relations.geneVariants} AS context
-        JOIN ${this.relations.variants} AS variant USING (variant_key)
+        FROM ${geneVariants} AS context
+        JOIN ${variants} AS variant USING (variant_key)
         WHERE context.gene_id = $geneId
           AND context.chromosome = $chromosome
         ORDER BY variant.position1, variant.ref, variant.alt, variant.variant_key
@@ -252,13 +279,14 @@ export class ReleaseRepository {
 
   async getVariant(variantKey: string): Promise<Variant | null> {
     const location = this.variantLocation(variantKey);
+    const variants = this.tableRelation("variants", location.chromosome, [location.tileId]);
     const connection = await this.instance.connect();
     try {
       const rows = await readRows(
         connection,
         `
-        SELECT ${variantSelect()}
-        FROM ${this.relations.variants}
+        SELECT DISTINCT ${variantSelect()}
+        FROM ${variants}
         WHERE variant_key = $variantKey
           AND chromosome = $chromosome
           AND tile_id = $tileId
@@ -273,13 +301,18 @@ export class ReleaseRepository {
 
   async getVariantGenes(variantKey: string): Promise<Gene[]> {
     const location = this.variantLocation(variantKey);
+    const geneVariants = this.tableRelation(
+      "gene_variants",
+      location.chromosome,
+      [location.tileId],
+    );
     const connection = await this.instance.connect();
     try {
       const rows = await readRows(
         connection,
         `
         SELECT ${geneSelect("gene")}
-        FROM ${this.relations.geneVariants} AS context
+        FROM ${geneVariants} AS context
         JOIN ${this.relations.genes} AS gene USING (gene_id)
         WHERE context.variant_key = $variantKey
           AND context.chromosome = $chromosome
@@ -295,10 +328,8 @@ export class ReleaseRepository {
   }
 
   hasEvidence(): boolean {
-    return (
-      this.relations.annotations !== null &&
-      this.relations.strategyEvidence !== null
-    );
+    return this.release.manifest.capabilities.annotations === true &&
+      this.release.manifest.capabilities.strategy_evidence === true;
   }
 
   async getGeneEvidence(
@@ -306,7 +337,17 @@ export class ReleaseRepository {
     limit: number,
     offset: number,
   ): Promise<VariantContextEvidence[]> {
-    const relations = this.evidenceRelations();
+    this.requireEvidence();
+    const shardId = await this.geneShardId(gene.geneId);
+    const tiles = tileRange(gene.start1, gene.end1, this.release.manifest.builder.tile_size_bp);
+    const annotations = this.tableRelation("annotations", gene.chromosome, tiles, shardId);
+    const variants = this.tableRelation("variants", gene.chromosome, tiles, shardId);
+    const strategyEvidence = this.tableRelation(
+      "strategy_evidence",
+      gene.chromosome,
+      tiles,
+      shardId,
+    );
     const values = {
       geneId: gene.geneId,
       chromosome: gene.chromosome,
@@ -315,8 +356,8 @@ export class ReleaseRepository {
     };
     const selected = `
       SELECT annotation.*
-      FROM ${relations.annotations} AS annotation
-      JOIN ${this.relations.variants} AS variant USING (variant_key)
+      FROM ${annotations} AS annotation
+      JOIN ${variants} AS variant USING (variant_key)
       WHERE annotation.gene_id = $geneId
         AND annotation.chromosome = $chromosome
       ORDER BY variant.position1, variant.ref, variant.alt, variant.variant_key
@@ -334,7 +375,7 @@ export class ReleaseRepository {
         `
         WITH selected AS (${selected})
         SELECT ${strategySelect("evidence")}
-        FROM ${relations.strategyEvidence} AS evidence
+        FROM ${strategyEvidence} AS evidence
         JOIN selected USING (variant_key, gene_id)
         ORDER BY evidence.variant_key, evidence.strategy
         `,
@@ -349,8 +390,18 @@ export class ReleaseRepository {
   async getVariantEvidence(
     variantKey: string,
   ): Promise<VariantContextEvidence[]> {
-    const relations = this.evidenceRelations();
+    this.requireEvidence();
     const location = this.variantLocation(variantKey);
+    const annotationRelation = this.tableRelation(
+      "annotations",
+      location.chromosome,
+      [location.tileId],
+    );
+    const strategyEvidence = this.tableRelation(
+      "strategy_evidence",
+      location.chromosome,
+      [location.tileId],
+    );
     const values = { variantKey, ...location };
     const connection = await this.instance.connect();
     try {
@@ -358,7 +409,7 @@ export class ReleaseRepository {
         connection,
         `
         SELECT ${annotationSelect()}
-        FROM ${relations.annotations}
+        FROM ${annotationRelation}
         WHERE variant_key = $variantKey
           AND chromosome = $chromosome
           AND tile_id = $tileId
@@ -370,7 +421,7 @@ export class ReleaseRepository {
         connection,
         `
         SELECT ${strategySelect()}
-        FROM ${relations.strategyEvidence}
+        FROM ${strategyEvidence}
         WHERE variant_key = $variantKey
           AND chromosome = $chromosome
           AND tile_id = $tileId
@@ -404,18 +455,131 @@ export class ReleaseRepository {
     };
   }
 
-  private evidenceRelations(): { annotations: string; strategyEvidence: string } {
-    if (
-      this.relations.annotations === null ||
-      this.relations.strategyEvidence === null
-    ) {
+  private requireEvidence(): void {
+    if (!this.hasEvidence()) {
       throw new TypeError("Evidence is not available in this release");
     }
-    return {
-      annotations: this.relations.annotations,
-      strategyEvidence: this.relations.strategyEvidence,
-    };
   }
+
+  private async geneShardId(geneId: string): Promise<string | undefined> {
+    if (this.partitionFiles === null) return undefined;
+    const connection = await this.instance.connect();
+    try {
+      const rows = await readRows(
+        connection,
+        `SELECT shard_id FROM ${this.relations.genes} WHERE gene_id = $geneId`,
+        { geneId },
+      );
+      const value = rows[0]?.shard_id;
+      if (typeof value !== "string" || value.length === 0) {
+        throw new TypeError(`No shard mapping for gene ${geneId}`);
+      }
+      return value;
+    } finally {
+      connection.closeSync();
+    }
+  }
+
+  private tableRelation(
+    table: PartitionedTable,
+    chromosome?: string,
+    tiles?: number[],
+    shardId?: string,
+  ): string {
+    if (this.partitionFiles === null) {
+      const relation = {
+        variants: this.relations.variants,
+        gene_variants: this.relations.geneVariants,
+        annotations: this.relations.annotations,
+        strategy_evidence: this.relations.strategyEvidence,
+      }[table];
+      if (relation === null) throw new TypeError(`${table} is not available`);
+      return relation;
+    }
+    if (chromosome === undefined || tiles === undefined) {
+      const files = this.partitionFiles.byTable.get(table);
+      if (files === undefined) throw new TypeError(`${table} is not available`);
+      return parquetRelation(files);
+    }
+    const files = tiles.flatMap((tile) => {
+      const location = `${table}\0${chromosome}\0${tile}`;
+      const key = shardId === undefined ? location : `${location}\0${shardId}`;
+      const index = shardId === undefined
+        ? this.partitionFiles?.byLocation
+        : this.partitionFiles?.byShardLocation;
+      return index?.get(key) ?? [];
+    });
+    if (files.length === 0) throw new TypeError(`No ${table} partition matches the query`);
+    return parquetRelation(files);
+  }
+
+  private exampleRelation(table: PartitionedTable): string {
+    if (this.partitionFiles === null) return this.tableRelation(table);
+    const file = this.partitionFiles.byTable.get(table)?.[0];
+    if (file === undefined) throw new TypeError(`${table} is not available`);
+    return parquetRelation([file]);
+  }
+}
+
+async function loadPartitionFiles(
+  instance: DuckDBInstance,
+  catalog: string,
+  databaseRoot: string,
+): Promise<PartitionIndex> {
+  const connection = await instance.connect();
+  try {
+    const rows = await readRows(
+      connection,
+      `SELECT table_name, chromosome, tile_id::INTEGER AS tile_id, shard_id, relative_path
+       FROM read_parquet(${sqlString(catalog)})`,
+    );
+    const index: PartitionIndex = {
+      byTable: new Map(),
+      byLocation: new Map(),
+      byShardLocation: new Map(),
+    };
+    for (const row of rows) {
+      const table = partitionedTable(row);
+      const chromosome = stringValue(row, "chromosome");
+      const tileId = integerValue(row, "tile_id");
+      const shardId = stringValue(row, "shard_id");
+      const relative = stringValue(row, "relative_path");
+      const resolved = path.resolve(databaseRoot, relative);
+      if (resolved !== databaseRoot && !resolved.startsWith(`${databaseRoot}${path.sep}`)) {
+        throw new TypeError(`Partition path escapes database root: ${relative}`);
+      }
+      appendIndex(index.byTable, table, resolved);
+      const location = `${table}\0${chromosome}\0${tileId}`;
+      appendIndex(index.byLocation, location, resolved);
+      appendIndex(index.byShardLocation, `${location}\0${shardId}`, resolved);
+    }
+    return index;
+  } finally {
+    connection.closeSync();
+  }
+}
+
+function partitionedTable(row: Record<string, unknown>): PartitionedTable {
+  const value = stringValue(row, "table_name");
+  if (!["variants", "gene_variants", "annotations", "strategy_evidence"].includes(value)) {
+    throw new TypeError(`Unknown partitioned table: ${value}`);
+  }
+  return value as PartitionedTable;
+}
+
+function appendIndex<K>(index: Map<K, string[]>, key: K, value: string): void {
+  const values = index.get(key);
+  if (values === undefined) {
+    index.set(key, [value]);
+  } else {
+    values.push(value);
+  }
+}
+
+function tileRange(start1: number, end1: number, tileSizeBp: number): number[] {
+  const first = Math.floor((start1 - 1) / tileSizeBp);
+  const last = Math.floor((end1 - 1) / tileSizeBp);
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
 export function parseVariantQuery(

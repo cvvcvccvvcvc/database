@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Sequence
 
+from .cumulative_release import build_cumulative_release
 from .errors import ReleaseBuildError, RunValidationError
 from .release_builder import BuildConfig, GIB, build_release
 from .source_run import inspect_source_run, validate_source_run
@@ -40,6 +41,15 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--threads", type=int, default=4)
     build.add_argument("--memory-limit-gib", type=float, default=2.0)
     build.add_argument("--max-temp-gib", type=float, default=20.0)
+
+    cumulative = commands.add_parser(
+        "build-cumulative-release",
+        help="build an immutable catalog over existing run shards",
+    )
+    cumulative.add_argument("--shard-dir", type=Path, action="append", required=True)
+    cumulative.add_argument("--base-release", type=Path)
+    cumulative.add_argument("--releases-dir", type=Path, required=True)
+    cumulative.add_argument("--release-id", required=True)
     return parser
 
 
@@ -64,6 +74,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ),
             )
             print(f"Published GAPH Browser release: {release}")
+            return 0
+
+        if args.command == "build-cumulative-release":
+            release = build_cumulative_release(
+                shard_dirs=args.shard_dir,
+                releases_dir=args.releases_dir,
+                release_id=args.release_id,
+                base_release=args.base_release,
+            )
+            print(f"Published cumulative GAPH Browser release: {release}")
             return 0
 
         inventory = inspect_source_run(args.run_dir)

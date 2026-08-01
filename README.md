@@ -6,8 +6,8 @@ application to Nextflow work directories or mutable pipeline internals.
 
 The repository is deliberately split by runtime responsibility:
 
-- `data-pipeline/` validates a completed GAPH run and builds an immutable
-  browser release;
+- `data-pipeline/` converts completed GAPH runs into immutable shards and
+  builds cumulative browser releases;
 - `packages/contracts/` owns language-neutral release and API contracts;
 - `apps/api/` serves read-only genomic queries;
 - `apps/web/` contains the React user interface;
@@ -18,7 +18,7 @@ See [Architecture](docs/architecture.md) and
 
 ## Status
 
-Completed-run validation and the first bounded-memory Parquet release slice
-(`genes`, `variants`, and `gene_variants`) are implemented. A typed, read-only
-API now serves release metadata, gene search/detail, and variant detail. The
-next milestone is the first web interface over these endpoints.
+Completed-run validation, bounded-memory Parquet shards, and cumulative release
+catalogs are implemented. A typed, read-only API serves release metadata, gene
+and variant search, annotations, and strategy evidence without scanning
+unrelated shard partitions.

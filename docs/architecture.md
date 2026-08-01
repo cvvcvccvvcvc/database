@@ -16,21 +16,22 @@ for the durable GAPH run archive.
 ## Component Boundaries
 
 ```text
-restored GAPH run
+restored GAPH runs
         |
         v
-Python data-pipeline -- validates and builds --> immutable Parquet release
-                                                        |
-                                                        v
+Python data-pipeline --> immutable Parquet shards --> cumulative release catalog
+                                                              |
+                                                              v
 TypeScript API + DuckDB -- typed read-only queries --> React web application
 ```
 
 ### Data Pipeline
 
-The Python package reads only documented durable run outputs. It validates
-manifests and table contracts, converts data with bounded memory, writes a
-staged release, verifies counts and checksums, and atomically publishes the
-release. It never modifies the source run.
+The Python package reads only documented durable run outputs. It converts each
+run with bounded memory, verifies counts and checksums, and atomically publishes
+an immutable shard. A second bounded operation builds a small cumulative catalog
+over compatible shards. It never modifies source runs, shards, or earlier
+releases.
 
 ### Contracts
 
@@ -45,10 +46,11 @@ fixed gene, variant, search, and release endpoints. SQL and storage paths stay
 inside the API data-access module. The API does not contain release-building
 logic.
 
-At startup it validates the release manifest, rejects paths outside the
-release directory, and verifies each table's recorded file count and byte
-size. Full checksums remain available for an explicit release audit rather
-than being recomputed on every server start.
+At startup it validates the release catalogs and referenced shard manifests,
+rejects paths outside the database root, and builds compact in-memory routing
+indexes. Gene queries open only the owning shard and relevant genomic tiles;
+variant queries open only the relevant tile across shards. Large data files are
+not scanned during startup. Full data checksums remain an explicit audit.
 
 ### Web
 
@@ -71,8 +73,10 @@ traffic or data volume requires them.
 
 ## Release Semantics
 
-- A source run is immutable input.
-- A release is immutable output with a unique ID and checksummed manifest.
+- A source run is immutable archival input.
+- A shard is immutable serving data derived from one source run.
+- A release is an immutable catalog over one or more compatible shards.
+- Extending a release creates a new catalog and never changes prior artifacts.
 - Rebuilding from identical inputs and builder configuration must produce the
   same logical rows.
 - An incomplete or invalid build is never selected as the current release.

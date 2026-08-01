@@ -48,7 +48,10 @@ function ReleaseStats({ release }: { release: ReleaseSummary }): React.JSX.Eleme
         <section aria-labelledby="release-details-title" className="detail-section">
           <h2 id="release-details-title">Release</h2>
           <dl className="detail-list">
-            <Detail label="Source run" value={release.sourceRunId} />
+            <Detail
+              label={release.sourceRunIds === undefined ? "Source run" : "Source runs"}
+              value={(release.sourceRunIds ?? [release.sourceRunId]).join(", ")}
+            />
             <Detail
               label="Assembly"
               value={release.assembly.name ?? release.assembly.accession ?? "Unknown"}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import gzip
 import json
 from pathlib import Path
@@ -12,11 +13,13 @@ from gaph_browser_data.source_run import OPTIONAL_TABLES, REQUIRED_TABLES, VEP_T
 def create_source_run(
     parent: Path,
     *,
+    run_name: str = "synthetic_run",
+    gene_id_offset: int = 0,
     include_optional: bool = True,
     include_vep: bool = True,
     gnomad_failures: int = 0,
 ) -> Path:
-    run = parent / "synthetic_run"
+    run = parent / run_name
     _write_json(
         run / "run_manifest.json",
         {
@@ -150,6 +153,19 @@ def create_source_run(
             "support_ortholog_count": "1",
         },
     ]
+    if gene_id_offset:
+        for row in annotation_rows:
+            row["gene_id"] = str(int(row["gene_id"]) + gene_id_offset)
+        gene_rows = []
+        with gzip.open(run / "fetch/genes.tsv.gz", "rt", encoding="utf-8") as handle:
+            gene_rows = list(csv.DictReader(handle, delimiter="\t"))
+        for row in gene_rows:
+            row["gene_id"] = str(int(row["gene_id"]) + gene_id_offset)
+        _write_tsv(
+            run / "fetch/genes.tsv.gz",
+            REQUIRED_TABLES[0].required_columns,
+            gene_rows,
+        )
     _write_tsv(
         run / "annotation/variant_annotations.tsv.gz",
         REQUIRED_TABLES[6].required_columns,

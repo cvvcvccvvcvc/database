@@ -83,6 +83,38 @@ class CliTests(unittest.TestCase):
                 },
             )
 
+    def test_build_cumulative_release_command_publishes_catalogs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = create_source_run(root / "source", include_vep=False)
+            shard = root / "shards/cli-shard"
+            built = self._run(
+                "build-release",
+                "--run-dir", str(run),
+                "--releases-dir", str(root / "shards"),
+                "--release-id", "cli-shard",
+                "--tile-size-bp", "100",
+                "--memory-limit-gib", "0.125",
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+
+            result = self._run(
+                "build-cumulative-release",
+                "--shard-dir", str(shard),
+                "--releases-dir", str(root / "releases"),
+                "--release-id", "cli-cumulative",
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = json.loads(
+                (root / "releases/cli-cumulative/manifest.json").read_text()
+            )
+            self.assertEqual(manifest["schema_version"], 2)
+            self.assertEqual(
+                {catalog["name"] for catalog in manifest["catalogs"]},
+                {"genes", "partitions"},
+            )
+
     @staticmethod
     def _run(*arguments: str) -> subprocess.CompletedProcess[str]:
         source = Path(__file__).resolve().parents[1] / "src"

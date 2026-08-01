@@ -1,63 +1,68 @@
 # Release Contract
 
-## Source Run
+## Source Runs And Shards
 
-A browser release is built from one restored GAPH run directory. The initial
-builder accepts only runs whose root `run_manifest.json` reports successful
-completion. It also validates required stage manifests, required tables, and
-their headers before expensive conversion begins.
+A completed GAPH run is immutable archival input. The builder accepts only a
+run whose root `run_manifest.json` reports successful completion and whose
+stage manifests and required table headers satisfy the source contract.
 
-The source run stays under `data/source-runs/<run-id>/` and is never rewritten.
-Nextflow `work/` is not an input.
+Each accepted run is converted once into an immutable Parquet shard under
+`data/shards/<run-id>/`. A shard owns its genes and the corresponding variants,
+annotations, and strategy evidence. Source runs remain the canonical archive;
+shards are derived serving artifacts and never replace them.
 
-## Release Directory
+## Cumulative Releases
 
-The target layout is:
+A release is an immutable catalog over one or more shards:
 
 ```text
-data/releases/<release-id>/
-  manifest.json
-  genes.parquet
-  taxa.parquet
-  variants/
-  gene_variants/
-  strategy_evidence/
-  annotations/
-  taxon_support/
+data/
+  shards/
+    <run-a>/
+      manifest.json
+      genes.parquet
+      variants/
+      gene_variants/
+      annotations/
+      strategy_evidence/
+    <run-b>/
+      ...
+  releases/
+    <release-id>/
+      manifest.json
+      genes.parquet
+      partitions.parquet
 ```
 
-Only tables supported by the source contract are emitted. The current GAPH
-end-to-end output supplies `annotations/` and `strategy_evidence/`, but does not
-preserve exact per-variant supporting taxa. A release may therefore omit
-`taxon_support/` and must declare that capability as unavailable. Missing data
-must not be represented as an empty successful table.
+`genes.parquet` is the cumulative gene catalog and records the owning shard.
+`partitions.parquet` maps table, chromosome, 5-Mb tile, and shard to an exact
+Parquet file. Large shard tables are referenced, not copied.
 
-## Required Provenance
-
-The release manifest records:
-
-- release schema version and release ID;
-- the validated portable source-run inventory, including the run-manifest
-  checksum, GAPH commit, GRCh38 assembly, enabled strategies, source versions,
-  scientific counts, and quality warnings;
-- every emitted table, row count, partitioning, and checksum;
-- builder version, resource configuration, and completion timestamp.
+The builder rejects duplicate shard IDs, overlapping gene IDs, incompatible
+assemblies, strategy sets, ClinVar/gnomAD/VEP sources, and tile sizes. A
+normalized variant may occur in multiple genes and shards; this is a valid
+many-to-many relationship and is deduplicated only in variant-level views.
 
 ## Core Entities
 
-- `gene`: stable gene identity and GRCh38 target interval.
+- `gene`: stable gene identity, GRCh38 target interval, and owning shard.
 - `variant`: normalized GRCh38 allele identity.
 - `gene_variant`: gene-specific target context for a variant.
 - `strategy_evidence`: positive exact-ALT support by strategy.
 - `annotation`: versioned VEP, ClinVar, and gnomAD interpretation.
-- `taxon_support`: positive supporting taxon observations when available.
+- `taxon_support`: exact supporting taxon observations when supplied by the
+  pipeline contract.
 
-`ALT not observed` is a detection outcome. It is not stored or displayed as
-evidence that an ortholog supports the human reference allele.
+`ALT not observed` is a detection outcome. It is not evidence that an ortholog
+supports the human reference allele.
 
 ## Publication
 
-The builder writes to `<release-id>.partial`, validates the completed artifact,
-then renames it to `<release-id>`. Existing releases are never overwritten.
-A separate current-release pointer selects which immutable release the API
-opens.
+Both shard and release builders write to `<id>.partial`, validate the completed
+artifact, and publish it with an atomic rename. Existing artifacts are never
+overwritten. Extending release A with a new shard creates release B; release A
+and every referenced shard remain unchanged.
+
+A separate current-release setting selects which immutable release the API
+opens. Raw runs and built shards should both be backed up: release catalogs are
+small and reproducible, but do not contain the complete scientific source data.

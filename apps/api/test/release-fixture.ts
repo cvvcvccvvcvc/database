@@ -1,4 +1,5 @@
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { DuckDBInstance } from "@duckdb/node-api";
@@ -152,6 +153,126 @@ export async function createTestRelease(parent: string): Promise<string> {
     `${JSON.stringify(releaseManifest(releaseTables), null, 2)}\n`,
   );
   return release;
+}
+
+export async function createCumulativeTestRelease(parent: string): Promise<string> {
+  const database = path.join(parent, "database");
+  const shard = await createTestRelease(path.join(database, "shards"));
+  const release = path.join(database, "releases", "test-cumulative");
+  await mkdir(release, { recursive: true });
+
+  const genes = path.join(release, "genes.parquet");
+  const partitions = path.join(release, "partitions.parquet");
+  const rows: Array<[string, string, number, string, string]> = [];
+  for (const table of ["variants", "gene_variants", "annotations", "strategy_evidence"]) {
+    for (const [chromosome, tileId] of [["17", 8], ["6", 33]] as const) {
+      rows.push([
+        table,
+        chromosome,
+        tileId,
+        RELEASE_ID,
+        path.relative(
+          database,
+          path.join(
+            shard,
+            table,
+            `chromosome=${chromosome}`,
+            `tile_id=${tileId}`,
+            "data.parquet",
+          ),
+        ),
+      ]);
+    }
+  }
+  const instance = await DuckDBInstance.create(":memory:");
+  const connection = await instance.connect();
+  try {
+    await connection.run(`
+      COPY (
+        SELECT *, ${sqlString(RELEASE_ID)}::VARCHAR AS shard_id
+        FROM read_parquet(${sqlString(path.join(shard, "genes.parquet"))})
+      ) TO ${sqlString(genes)} (FORMAT parquet, COMPRESSION zstd)
+    `);
+    await connection.run(
+      "CREATE TABLE partitions (table_name VARCHAR, chromosome VARCHAR, " +
+      "tile_id BIGINT, shard_id VARCHAR, relative_path VARCHAR)",
+    );
+    for (const row of rows) {
+      await connection.run(
+        `INSERT INTO partitions VALUES (${row
+          .map((value) => typeof value === "number" ? value : sqlString(value))
+          .join(", ")})`,
+      );
+    }
+    await connection.run(
+      `COPY partitions TO ${sqlString(partitions)} ` +
+      "(FORMAT parquet, COMPRESSION zstd)",
+    );
+  } finally {
+    connection.closeSync();
+    instance.closeSync();
+  }
+
+  const shardManifest = await readFile(path.join(shard, "manifest.json"));
+  const manifest = {
+    schema_version: 2,
+    release_id: "test-cumulative",
+    status: "complete",
+    created_at: "2026-08-02T10:00:00Z",
+    builder: {
+      package: "gaph-browser-data",
+      package_version: "0.1.0",
+      duckdb_version: "1.5.5",
+      tile_size_bp: 5_000_000,
+      duration_seconds: 0.1,
+    },
+    assembly: { accession: "GCF_000001405.40", name: "GRCh38.p14" },
+    strategies: ["minimap2_asm20"],
+    counts: {
+      source_run_count: 1,
+      input_gene_count: 2,
+      target_gene_count: 2,
+      alignment_gene_count: 2,
+      variant_context_count: 2,
+    },
+    quality: [],
+    shards: [{
+      shard_id: RELEASE_ID,
+      run_id: "synthetic_run",
+      relative_path: `shards/${RELEASE_ID}`,
+      manifest_sha256: createHash("sha256").update(shardManifest).digest("hex"),
+    }],
+    catalogs: [
+      await catalog("genes", "genes.parquet", genes, 2),
+      await catalog("partitions", "partitions.parquet", partitions, rows.length),
+    ],
+    capabilities: {
+      genes: true,
+      variants: true,
+      gene_variants: true,
+      annotations: true,
+      strategy_evidence: true,
+      exact_taxon_support: false,
+    },
+  };
+  await writeFile(path.join(release, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  return release;
+}
+
+async function catalog(
+  name: string,
+  relativePath: string,
+  file: string,
+  rowCount: number,
+): Promise<object> {
+  const bytes = await readFile(file);
+  return {
+    name,
+    relative_path: relativePath,
+    row_count: rowCount,
+    size_bytes: bytes.byteLength,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
 }
 
 interface TestConnection {

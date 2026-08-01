@@ -19,6 +19,7 @@ export interface ReleaseSummary {
   releaseId: string;
   createdAt: string;
   sourceRunId: string;
+  sourceRunIds?: string[];
   assembly: AssemblySummary;
   strategies: string[];
   counts: ScientificCounts;
