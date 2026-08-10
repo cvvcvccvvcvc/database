@@ -44,6 +44,11 @@ class CumulativeReleaseTests(unittest.TestCase):
                     "SELECT count(*) FROM read_parquet(?)",
                     [str(release / "partitions.parquet")],
                 ).fetchone()[0]
+                support_partitions = connection.execute(
+                    "SELECT count(*) FROM read_parquet(?) "
+                    "WHERE table_name = 'ortholog_support'",
+                    [str(release / "partitions.parquet")],
+                ).fetchone()[0]
             self.assertEqual(
                 genes,
                 [
@@ -54,6 +59,7 @@ class CumulativeReleaseTests(unittest.TestCase):
                 ],
             )
             self.assertGreater(partitions, 0)
+            self.assertGreater(support_partitions, 0)
 
     def test_rejects_overlapping_genes_without_publishing(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

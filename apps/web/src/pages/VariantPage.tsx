@@ -1,14 +1,23 @@
 import type {
   VariantDetailResponse,
   VariantEvidenceResponse,
+  VariantOrthologSupportResponse,
 } from "@gaph-browser/contracts/api";
-import { ArrowLeft, ArrowRight, ArrowUpRight } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { ErrorState, LoadingState } from "../components/RequestState";
 import {
   ClinVarSummary,
   GnomadSummary,
+  OrthologSupportTable,
   StrategyEvidenceTable,
 } from "../components/Evidence";
 import { formatInteger, formatLocus } from "../format";
@@ -16,6 +25,7 @@ import { useApi } from "../hooks/useApi";
 
 export function VariantPage(): React.JSX.Element {
   const { variantKey = "" } = useParams();
+  const [supportOffset, setSupportOffset] = useState(0);
   const state = useApi<VariantDetailResponse>(
     variantKey === ""
       ? null
@@ -26,6 +36,16 @@ export function VariantPage(): React.JSX.Element {
       ? null
       : `/api/v1/variants/${encodeURIComponent(variantKey)}/evidence`,
   );
+  const orthologSupportState = useApi<VariantOrthologSupportResponse>(
+    variantKey === ""
+      ? null
+      : `/api/v1/variants/${encodeURIComponent(variantKey)}` +
+        `/ortholog-support?limit=${SUPPORT_PAGE_SIZE}&offset=${supportOffset}`,
+  );
+
+  useEffect(() => {
+    setSupportOffset(0);
+  }, [variantKey]);
 
   if (state.status === "loading" || state.status === "idle") {
     return <LoadingState label="Loading variant" />;
@@ -39,6 +59,9 @@ export function VariantPage(): React.JSX.Element {
     evidenceState.status === "success"
       ? (evidenceState.data.items ?? []).map((item) => [item.geneId, item])
       : [],
+  );
+  const geneSymbols = Object.fromEntries(
+    genes.map((gene) => [gene.geneId, gene.symbol ?? gene.geneId]),
   );
   return (
     <article>
@@ -121,6 +144,37 @@ export function VariantPage(): React.JSX.Element {
         );
       })}
 
+      <section aria-labelledby="ortholog-support-title" className="table-section">
+        <div className="section-heading-row">
+          <div>
+            <p className="section-kicker">Exact positive support</p>
+            <h2 id="ortholog-support-title">Supporting orthologs</h2>
+          </div>
+          {orthologSupportState.status === "success" ? (
+            <strong>{formatInteger(orthologSupportState.data.pagination.total)}</strong>
+          ) : null}
+        </div>
+        {orthologSupportState.status === "loading" ||
+        orthologSupportState.status === "idle" ? (
+          <LoadingState label="Loading supporting orthologs" />
+        ) : orthologSupportState.status === "error" ? (
+          <ErrorState error={orthologSupportState.error} />
+        ) : (
+          <>
+            <OrthologSupportTable
+              geneSymbols={geneSymbols}
+              items={orthologSupportState.data.items}
+            />
+            <SupportPagination
+              limit={orthologSupportState.data.pagination.limit}
+              offset={orthologSupportState.data.pagination.offset}
+              onChange={setSupportOffset}
+              total={orthologSupportState.data.pagination.total}
+            />
+          </>
+        )}
+      </section>
+
       <section aria-labelledby="genes-title" className="table-section">
         <div className="section-heading-row">
           <div>
@@ -170,6 +224,49 @@ export function VariantPage(): React.JSX.Element {
         </div>
       </section>
     </article>
+  );
+}
+
+const SUPPORT_PAGE_SIZE = 100;
+
+function SupportPagination({
+  limit,
+  offset,
+  total,
+  onChange,
+}: {
+  limit: number;
+  offset: number;
+  total: number;
+  onChange: (offset: number) => void;
+}): React.JSX.Element | null {
+  if (total <= limit) return null;
+  const page = Math.floor(offset / limit) + 1;
+  const pages = Math.ceil(total / limit);
+  return (
+    <nav aria-label="Supporting ortholog pages" className="pagination">
+      <button
+        aria-label="Previous supporting ortholog page"
+        className="icon-button"
+        disabled={offset === 0}
+        onClick={() => onChange(Math.max(0, offset - limit))}
+        type="button"
+      >
+        <ChevronLeft aria-hidden="true" size={19} />
+      </button>
+      <span>
+        Page {page} of {pages}
+      </span>
+      <button
+        aria-label="Next supporting ortholog page"
+        className="icon-button"
+        disabled={offset + limit >= total}
+        onClick={() => onChange(offset + limit)}
+        type="button"
+      >
+        <ChevronRight aria-hidden="true" size={19} />
+      </button>
+    </nav>
   );
 }
 

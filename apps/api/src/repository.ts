@@ -4,6 +4,7 @@ import type {
   ExploreResponse,
   Gene,
   GeneSearchResponse,
+  OrthologSupport,
   StrategyEvidence,
   Variant,
   VariantContextEvidence,
@@ -11,8 +12,13 @@ import type {
 
 import type { LoadedRelease } from "./release.js";
 
-const VARIANT_KEY_PATTERN = /^([^:]+):([1-9][0-9]*):([^>]+)>(.+)$/;
-type PartitionedTable = "variants" | "gene_variants" | "annotations" | "strategy_evidence";
+const VARIANT_KEY_PATTERN = /^([^:]+):([1-9][0-9]*):([^>]*)>(.*)$/;
+type PartitionedTable =
+  | "variants"
+  | "gene_variants"
+  | "annotations"
+  | "strategy_evidence"
+  | "ortholog_support";
 interface PartitionIndex {
   byTable: Map<PartitionedTable, string[]>;
   byLocation: Map<string, string[]>;
@@ -40,6 +46,7 @@ export class ReleaseRepository {
       geneVariants: string | null;
       annotations: string | null;
       strategyEvidence: string | null;
+      orthologSupport: string | null;
     },
     private readonly partitionFiles: PartitionIndex | null,
   ) {}
@@ -68,6 +75,9 @@ export class ReleaseRepository {
         : null,
       strategyEvidence: release.kind === "legacy"
         ? optionalParquetRelation(release.files.strategy_evidence)
+        : null,
+      orthologSupport: release.kind === "legacy"
+        ? optionalParquetRelation(release.files.ortholog_support)
         : null,
     }, partitionFiles);
   }
@@ -332,6 +342,10 @@ export class ReleaseRepository {
       this.release.manifest.capabilities.strategy_evidence === true;
   }
 
+  hasOrthologSupport(): boolean {
+    return this.release.manifest.capabilities.exact_taxon_support === true;
+  }
+
   async getGeneEvidence(
     gene: Gene,
     limit: number,
@@ -435,6 +449,72 @@ export class ReleaseRepository {
     }
   }
 
+  async getVariantOrthologSupport(
+    variantKey: string,
+    limit: number,
+    offset: number,
+    filters: { geneId?: string; strategy?: string },
+  ): Promise<{ items: OrthologSupport[]; total: number }> {
+    if (!this.hasOrthologSupport()) {
+      throw new TypeError("Exact ortholog support is not available in this release");
+    }
+    const location = this.variantLocation(variantKey);
+    const relation = this.tableRelation(
+      "ortholog_support",
+      location.chromosome,
+      [location.tileId],
+    );
+    const clauses = ["variant_key = $variantKey"];
+    const filterValues: QueryValues = { variantKey };
+    if (filters.geneId !== undefined) {
+      clauses.push("gene_id = $geneId");
+      filterValues.geneId = filters.geneId;
+    }
+    if (filters.strategy !== undefined) {
+      clauses.push("strategy = $strategy");
+      filterValues.strategy = filters.strategy;
+    }
+    const listValues = { ...filterValues, limit, offset };
+    const where = clauses.join(" AND ");
+    const connection = await this.instance.connect();
+    try {
+      const totalRows = await readRows(
+        connection,
+        `SELECT count(*) AS total FROM ${relation} WHERE ${where}`,
+        filterValues,
+      );
+      const rows = await readRows(
+        connection,
+        `
+        SELECT
+          variant_key,
+          gene_id,
+          strategy,
+          ortholog_gene_id,
+          tax_id,
+          taxname,
+          support_row_count::INTEGER AS support_row_count
+        FROM ${relation}
+        WHERE ${where}
+        ORDER BY
+          try_cast(gene_id AS UBIGINT),
+          gene_id,
+          strategy,
+          taxname NULLS LAST,
+          ortholog_gene_id
+        LIMIT $limit OFFSET $offset
+        `,
+        listValues,
+      );
+      return {
+        items: rows.map(orthologSupportFromRow),
+        total: integerValue(totalRows[0], "total"),
+      };
+    } finally {
+      connection.closeSync();
+    }
+  }
+
   variantLocation(variantKey: string): VariantLocation {
     const match = VARIANT_KEY_PATTERN.exec(variantKey);
     if (match === null) {
@@ -442,8 +522,13 @@ export class ReleaseRepository {
     }
     const chromosome = match[1];
     const position1 = Number(match[2]);
+    const ref = match[3];
+    const alt = match[4];
     if (
       chromosome === undefined ||
+      ref === undefined ||
+      alt === undefined ||
+      (ref === "" && alt === "") ||
       !Number.isSafeInteger(position1) ||
       position1 < 1
     ) {
@@ -492,6 +577,7 @@ export class ReleaseRepository {
         gene_variants: this.relations.geneVariants,
         annotations: this.relations.annotations,
         strategy_evidence: this.relations.strategyEvidence,
+        ortholog_support: this.relations.orthologSupport,
       }[table];
       if (relation === null) throw new TypeError(`${table} is not available`);
       return relation;
@@ -561,7 +647,13 @@ async function loadPartitionFiles(
 
 function partitionedTable(row: Record<string, unknown>): PartitionedTable {
   const value = stringValue(row, "table_name");
-  if (!["variants", "gene_variants", "annotations", "strategy_evidence"].includes(value)) {
+  if (![
+    "variants",
+    "gene_variants",
+    "annotations",
+    "strategy_evidence",
+    "ortholog_support",
+  ].includes(value)) {
     throw new TypeError(`Unknown partitioned table: ${value}`);
   }
   return value as PartitionedTable;
@@ -586,7 +678,7 @@ export function parseVariantQuery(
   query: string,
   tileSizeBp: number,
 ): ParsedVariantQuery | null {
-  const exact = /^(?:chr)?([^:\s]+):(\d+):([^>\s]+)>([^\s]+)$/i.exec(query);
+  const exact = /^(?:chr)?([^:\s]+):(\d+):([^>\s]*)>([^\s]*)$/i.exec(query);
   const locus = /^(?:chr)?([^:\s]+):(\d+)$/i.exec(query);
   const fields = /^(?:chr)?([^\s,]+)[\s,]+(\d+)[\s,]+([^\s,]+)[\s,]+([^\s,]+)$/i.exec(
     query,
@@ -608,6 +700,9 @@ export function parseVariantQuery(
   }
   const ref = match[3]?.toUpperCase() ?? null;
   const alt = match[4]?.toUpperCase() ?? null;
+  if (ref === "" && alt === "") {
+    throw new TypeError("Variant query must contain REF or ALT");
+  }
   return {
     chromosome,
     position1,
@@ -723,12 +818,17 @@ function geneFromRow(row: Record<string, unknown>): Gene {
 }
 
 function variantFromRow(row: Record<string, unknown>): Variant {
+  const ref = alleleValue(row, "ref");
+  const alt = alleleValue(row, "alt");
+  if (ref === "" && alt === "") {
+    throw new TypeError("DuckDB returned a variant without REF or ALT");
+  }
   return {
     variantKey: stringValue(row, "variant_key"),
     chromosome: stringValue(row, "chromosome"),
     position1: integerValue(row, "position1"),
-    ref: stringValue(row, "ref"),
-    alt: stringValue(row, "alt"),
+    ref,
+    alt,
     eventType: stringValue(row, "event_type"),
   };
 }
@@ -770,6 +870,18 @@ function evidenceFromRows(
   }));
 }
 
+function orthologSupportFromRow(row: Record<string, unknown>): OrthologSupport {
+  return {
+    variantKey: stringValue(row, "variant_key"),
+    geneId: stringValue(row, "gene_id"),
+    strategy: stringValue(row, "strategy"),
+    orthologGeneId: stringValue(row, "ortholog_gene_id"),
+    taxId: nullableString(row, "tax_id"),
+    taxname: nullableString(row, "taxname"),
+    supportRowCount: integerValue(row, "support_row_count"),
+  };
+}
+
 function contextKey(row: Record<string, unknown>): string {
   return `${stringValue(row, "variant_key")}\0${stringValue(row, "gene_id")}`;
 }
@@ -794,6 +906,14 @@ function escapeLike(value: string): string {
 function stringValue(row: Record<string, unknown>, key: string): string {
   const value = row[key];
   if (typeof value !== "string" || value.length === 0) {
+    throw new TypeError(`DuckDB returned an invalid ${key}`);
+  }
+  return value;
+}
+
+function alleleValue(row: Record<string, unknown>, key: string): string {
+  const value = row[key];
+  if (typeof value !== "string") {
     throw new TypeError(`DuckDB returned an invalid ${key}`);
   }
   return value;

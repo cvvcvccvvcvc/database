@@ -25,6 +25,7 @@ data/
       gene_variants/
       annotations/
       strategy_evidence/
+      ortholog_support/
     <run-b>/
       ...
   releases/
@@ -42,6 +43,8 @@ The builder rejects duplicate shard IDs, overlapping gene IDs, incompatible
 assemblies, strategy sets, ClinVar/gnomAD/VEP sources, and tile sizes. A
 normalized variant may occur in multiple genes and shards; this is a valid
 many-to-many relationship and is deduplicated only in variant-level views.
+Variant keys use `chromosome:position:REF>ALT`. GAPH insertion keys may have an
+empty REF and deletion keys may have an empty ALT; both alleles may not be empty.
 
 ## Core Entities
 
@@ -50,8 +53,10 @@ many-to-many relationship and is deduplicated only in variant-level views.
 - `gene_variant`: gene-specific target context for a variant.
 - `strategy_evidence`: positive exact-ALT support by strategy.
 - `annotation`: versioned VEP, ClinVar, and gnomAD interpretation.
-- `taxon_support`: exact supporting taxon observations when supplied by the
-  pipeline contract.
+- `ortholog_support`: exact positive supporter identities by variant, target
+  gene, and strategy. NCBI-backed strategies use an ortholog Gene ID; the
+  precomputed Ensembl MAF strategy uses its species support unit. Tax ID and
+  taxname are retained when supplied by the pipeline.
 
 `ALT not observed` is a detection outcome. It is not evidence that an ortholog
 supports the human reference allele.

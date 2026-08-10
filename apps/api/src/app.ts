@@ -10,6 +10,7 @@ import type {
   SearchResponse,
   VariantDetailResponse,
   VariantEvidenceResponse,
+  VariantOrthologSupportResponse,
 } from "@gaph-browser/contracts/api";
 
 import { loadRelease } from "./release.js";
@@ -41,6 +42,13 @@ interface GeneDetailQuery {
 
 interface VariantParams {
   variantKey: string;
+}
+
+interface OrthologSupportQuery {
+  geneId?: string;
+  strategy?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -215,6 +223,68 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         variant,
         genes: await repository.getVariantGenes(request.params.variantKey),
       };
+    },
+  );
+
+  app.get<{ Params: VariantParams; Querystring: OrthologSupportQuery }>(
+    "/api/v1/variants/:variantKey/ortholog-support",
+    {
+      schema: {
+        params: {
+          type: "object",
+          additionalProperties: false,
+          required: ["variantKey"],
+          properties: {
+            variantKey: { type: "string", minLength: 1, maxLength: 500 },
+          },
+        },
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            geneId: { type: "string", minLength: 1, maxLength: 32 },
+            strategy: { type: "string", minLength: 1, maxLength: 200 },
+            limit: { type: "integer", minimum: 1, maximum: 200 },
+            offset: { type: "integer", minimum: 0, maximum: 10_000_000 },
+          },
+        },
+      },
+    },
+    async (request, reply): Promise<VariantOrthologSupportResponse | ErrorResponse> => {
+      if (!repository.hasOrthologSupport()) {
+        reply.code(404);
+        return errorResponse(
+          "ortholog_support_unavailable",
+          "Exact ortholog support is not available in this release",
+        );
+      }
+      const limit = request.query.limit ?? 100;
+      const offset = request.query.offset ?? 0;
+      try {
+        const result = await repository.getVariantOrthologSupport(
+          request.params.variantKey,
+          limit,
+          offset,
+          {
+            ...(request.query.geneId === undefined
+              ? {}
+              : { geneId: request.query.geneId }),
+            ...(request.query.strategy === undefined
+              ? {}
+              : { strategy: request.query.strategy }),
+          },
+        );
+        return {
+          items: result.items,
+          pagination: { total: result.total, limit, offset },
+        };
+      } catch (error) {
+        if (error instanceof TypeError) {
+          reply.code(400);
+          return errorResponse("invalid_variant", error.message);
+        }
+        throw error;
+      }
     },
   );
 

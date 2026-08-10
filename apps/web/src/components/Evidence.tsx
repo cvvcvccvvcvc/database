@@ -1,4 +1,5 @@
 import type {
+  OrthologSupport,
   StrategyEvidence,
   VariantAnnotation,
 } from "@gaph-browser/contracts/api";
@@ -15,6 +16,51 @@ export function StrategyNames({
     <span className="strategy-list">
       {strategies.map((item) => item.strategy).join(", ")}
     </span>
+  );
+}
+
+export function OrthologSupportTable({
+  items,
+  geneSymbols,
+}: {
+  items: OrthologSupport[];
+  geneSymbols: Record<string, string>;
+}): React.JSX.Element {
+  if (items.length === 0) {
+    return <div className="empty-table">No exact ortholog support</div>;
+  }
+  return (
+    <div className="table-scroll evidence-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Target gene</th>
+            <th>Strategy</th>
+            <th>Ortholog / species</th>
+            <th>Taxon</th>
+            <th>Tax ID</th>
+            <th>Support rows</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr
+              key={`${item.geneId}:${item.strategy}:${item.orthologGeneId}`}
+            >
+              <td>
+                {geneSymbols[item.geneId] ?? item.geneId}
+                <small className="mono">{item.geneId}</small>
+              </td>
+              <td>{item.strategy}</td>
+              <td className="mono">{item.orthologGeneId}</td>
+              <td>{item.taxname ?? "-"}</td>
+              <td className="mono">{item.taxId ?? "-"}</td>
+              <td>{formatInteger(item.supportRowCount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

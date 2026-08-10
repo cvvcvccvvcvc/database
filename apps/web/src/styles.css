@@ -910,6 +910,12 @@ td.allele-alt {
   background: #eef1ef;
 }
 
+.icon-button:disabled {
+  color: #aab3ae;
+  background: #eef1ef;
+  cursor: default;
+}
+
 .empty-table {
   padding: 36px 18px;
   border-top: 1px solid var(--line);

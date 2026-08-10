@@ -13,7 +13,7 @@ Write its portable inventory atomically:
 ```bash
 PYTHONPATH=data-pipeline/src python -m gaph_browser_data.cli inspect-run \
   --run-dir data/source-runs/<run-id> \
-  --output data/source-runs/<run-id>/browser-source-inventory.json
+  --output data/runtime/source-inventories/<run-id>.json
 ```
 
 The inventory records table schemas, source versions, scientific counts,
@@ -35,6 +35,11 @@ PYTHONPATH=data-pipeline/src python -m gaph_browser_data.cli build-release \
 The builder emits `genes`, `variants`, `gene_variants`, annotations, and
 strategy evidence; verifies their keys and counts; and publishes only after
 every check succeeds.
+
+When the source run supplies `annotation/variant_ortholog_support/*.parquet`,
+the shard also contains a chromosome/tile-partitioned `ortholog_support` table.
+The builder checks its row count and reconciles exact supporters and observation
+counts with `variant_strategy_support.tsv.gz`.
 
 Build a lightweight cumulative release over one or more shards:
 

@@ -40,6 +40,10 @@
     "variant": {
       "type": "object",
       "additionalProperties": false,
+      "anyOf": [
+        { "properties": { "ref": { "type": "string", "minLength": 1 } } },
+        { "properties": { "alt": { "type": "string", "minLength": 1 } } }
+      ],
       "required": [
         "variantKey",
         "chromosome",
@@ -52,8 +56,8 @@
         "variantKey": { "type": "string", "minLength": 1 },
         "chromosome": { "type": "string", "minLength": 1 },
         "position1": { "type": "integer", "minimum": 1 },
-        "ref": { "type": "string", "minLength": 1 },
-        "alt": { "type": "string", "minLength": 1 },
+        "ref": { "type": "string" },
+        "alt": { "type": "string" },
         "eventType": { "type": "string", "minLength": 1 }
       }
     },
@@ -71,6 +75,28 @@
         "altSupportRowCount": { "type": "integer", "minimum": 0 },
         "altSupportOrthologCount": { "type": "integer", "minimum": 0 },
         "siteAlignedOrthologCount": { "$ref": "#/$defs/nullableCount" }
+      }
+    },
+    "orthologSupport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variantKey",
+        "geneId",
+        "strategy",
+        "orthologGeneId",
+        "taxId",
+        "taxname",
+        "supportRowCount"
+      ],
+      "properties": {
+        "variantKey": { "type": "string", "minLength": 1 },
+        "geneId": { "type": "string", "minLength": 1 },
+        "strategy": { "type": "string", "minLength": 1 },
+        "orthologGeneId": { "type": "string", "minLength": 1 },
+        "taxId": { "type": ["string", "null"] },
+        "taxname": { "type": ["string", "null"] },
+        "supportRowCount": { "type": "integer", "minimum": 1 }
       }
     },
     "variantAnnotation": {
@@ -287,6 +313,27 @@
         "items": {
           "type": "array",
           "items": { "$ref": "#/$defs/variantContextEvidence" }
+        }
+      }
+    },
+    "variantOrthologSupportResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "pagination"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/orthologSupport" }
+        },
+        "pagination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "limit", "offset"],
+          "properties": {
+            "total": { "type": "integer", "minimum": 0 },
+            "limit": { "type": "integer", "minimum": 1 },
+            "offset": { "type": "integer", "minimum": 0 }
+          }
         }
       }
     },

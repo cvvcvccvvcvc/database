@@ -23,7 +23,9 @@ PARTITIONED_TABLES = (
     "gene_variants",
     "annotations",
     "strategy_evidence",
+    "ortholog_support",
 )
+REQUIRED_PARTITIONED_TABLES = PARTITIONED_TABLES[:-1]
 PARTITION_PATTERN = re.compile(r"chromosome=([^/]+)/tile_id=([0-9]+)")
 
 
@@ -116,7 +118,7 @@ def _load_shard(path: Path, database_root: Path) -> dict[str, Any]:
     if manifest.get("release_id") != shard_dir.name:
         raise ReleaseBuildError(f"Shard ID does not match directory name: {shard_dir}")
     tables = {table["name"]: table for table in manifest.get("tables", [])}
-    missing = {"genes", *PARTITIONED_TABLES} - tables.keys()
+    missing = {"genes", *REQUIRED_PARTITIONED_TABLES} - tables.keys()
     if missing:
         raise ReleaseBuildError(
             f"Shard {shard_dir.name} is missing tables: {', '.join(sorted(missing))}"
@@ -231,6 +233,8 @@ def _write_partition_catalog(
     rows: list[tuple[str, str, int, str, str]] = []
     for shard in shards:
         for table_name in PARTITIONED_TABLES:
+            if table_name not in shard["tables"]:
+                continue
             table_root = shard["path"] / shard["tables"][table_name]["relative_path"]
             for file in sorted(table_root.rglob("*.parquet")):
                 relative = file.relative_to(database_root).as_posix()

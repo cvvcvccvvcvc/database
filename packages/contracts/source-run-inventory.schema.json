@@ -118,7 +118,7 @@
         "bulk_vep": { "type": "boolean" },
         "ortholog_evidence_summary": { "type": "boolean" },
         "taxonomy_summary": { "type": "boolean" },
-        "exact_taxon_support": { "const": false }
+        "exact_taxon_support": { "type": "boolean" }
       }
     },
     "tables": {
@@ -142,7 +142,8 @@
         "alignment_task_count",
         "variant_context_count",
         "event_row_count",
-        "strategy_evidence_count"
+        "strategy_evidence_count",
+        "variant_ortholog_support_count"
       ],
       "properties": {
         "input_gene_count": { "$ref": "#/$defs/nullable_count" },
@@ -151,7 +152,8 @@
         "alignment_task_count": { "$ref": "#/$defs/nullable_count" },
         "variant_context_count": { "$ref": "#/$defs/nullable_count" },
         "event_row_count": { "$ref": "#/$defs/nullable_count" },
-        "strategy_evidence_count": { "$ref": "#/$defs/nullable_count" }
+        "strategy_evidence_count": { "$ref": "#/$defs/nullable_count" },
+        "variant_ortholog_support_count": { "$ref": "#/$defs/nullable_count" }
       }
     },
     "quality_counts": {
@@ -197,6 +199,8 @@
         },
         "required": { "type": "boolean" },
         "size_bytes": { "type": "integer", "minimum": 1 },
+        "file_count": { "type": "integer", "minimum": 1 },
+        "row_count": { "type": "integer", "minimum": 0 },
         "columns": {
           "type": "array",
           "minItems": 1,

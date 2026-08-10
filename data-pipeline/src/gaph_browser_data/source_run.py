@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import duckdb
+
 from .errors import RunValidationError
 
 
@@ -166,6 +168,16 @@ VEP_TABLE = TableSpec(
     required=False,
 )
 VEP_MANIFEST_PATH = "analytics/vep_consequences/manifest.json"
+ORTHOLOG_SUPPORT_PATH = "annotation/variant_ortholog_support"
+ORTHOLOG_SUPPORT_COLUMNS = (
+    "variant_key",
+    "gene_id",
+    "strategy",
+    "ortholog_gene_id",
+    "tax_id",
+    "taxname",
+    "support_row_count",
+)
 TARGET_ASSEMBLY_ACCESSION = "GCF_000001405.40"
 STAGE_MANIFESTS = (
     "fetch/manifest.json",
@@ -226,6 +238,10 @@ def inspect_source_run(run_dir: Path | str) -> dict[str, Any]:
         )
         tables.append(_inspect_table(root, VEP_TABLE))
 
+    exact_support = _inspect_ortholog_support(root, annotation_manifest)
+    if exact_support is not None:
+        tables.append(exact_support)
+
     strategies = _string_list(
         alignment_manifest.get("strategies"),
         root / STAGE_MANIFESTS[1],
@@ -250,6 +266,9 @@ def inspect_source_run(run_dir: Path | str) -> dict[str, Any]:
         "event_row_count": _optional_int(annotation_manifest, "event_row_count"),
         "strategy_evidence_count": _optional_int(
             annotation_manifest, "variant_strategy_support_count"
+        ),
+        "variant_ortholog_support_count": _optional_int(
+            annotation_manifest, "variant_ortholog_support_count"
         ),
     }
     quality = {
@@ -289,10 +308,86 @@ def inspect_source_run(run_dir: Path | str) -> dict[str, Any]:
             "bulk_vep": vep_manifest is not None,
             "ortholog_evidence_summary": "ortholog_evidence_summary" in optional_names,
             "taxonomy_summary": "taxonomy_summary" in optional_names,
-            "exact_taxon_support": False,
+            "exact_taxon_support": exact_support is not None,
         },
         "tables": tables,
         "warnings": _quality_warnings(quality),
+    }
+
+
+def _inspect_ortholog_support(
+    run_dir: Path,
+    annotation_manifest: dict[str, Any],
+) -> dict[str, Any] | None:
+    support_dir = run_dir / ORTHOLOG_SUPPORT_PATH
+    declared_fields = (
+        "variant_ortholog_support_count",
+        "variant_ortholog_support_file_count",
+        "variant_ortholog_support_format",
+        "variant_ortholog_support_path",
+    )
+    declared = any(annotation_manifest.get(field) is not None for field in declared_fields)
+    if not support_dir.exists() and not declared:
+        return None
+    if not support_dir.is_dir():
+        raise RunValidationError(
+            f"Ortholog support dataset directory not found: {support_dir}"
+        )
+    if annotation_manifest.get("variant_ortholog_support_format") != "parquet_dataset":
+        raise RunValidationError(
+            "Ortholog support manifest format must be 'parquet_dataset'"
+        )
+    recorded_path = annotation_manifest.get("variant_ortholog_support_path")
+    if recorded_path != "variant_ortholog_support":
+        raise RunValidationError(
+            "Ortholog support manifest path must be 'variant_ortholog_support'"
+        )
+    expected_files = _optional_int(
+        annotation_manifest, "variant_ortholog_support_file_count"
+    )
+    expected_rows = _optional_int(
+        annotation_manifest, "variant_ortholog_support_count"
+    )
+    if expected_files is None or expected_files < 1 or expected_rows is None:
+        raise RunValidationError(
+            "Ortholog support manifest must declare non-empty file and row counts"
+        )
+    files = sorted(support_dir.rglob("*.parquet"))
+    if len(files) != expected_files:
+        raise RunValidationError(
+            "Ortholog support file count does not match its manifest: "
+            f"{len(files)} != {expected_files}"
+        )
+
+    connection = duckdb.connect()
+    try:
+        relation = connection.read_parquet([str(path) for path in files])
+        columns = list(relation.columns)
+        row_count = int(relation.aggregate("count(*)").fetchone()[0])
+    except duckdb.Error as error:
+        raise RunValidationError(
+            f"Cannot inspect ortholog support Parquet dataset: {error}"
+        ) from error
+    finally:
+        connection.close()
+    if columns != list(ORTHOLOG_SUPPORT_COLUMNS):
+        raise RunValidationError(
+            "Ortholog support dataset has an unexpected schema: "
+            f"{columns}"
+        )
+    if row_count != expected_rows:
+        raise RunValidationError(
+            "Ortholog support row count does not match its manifest: "
+            f"{row_count} != {expected_rows}"
+        )
+    return {
+        "name": "variant_ortholog_support",
+        "relative_path": ORTHOLOG_SUPPORT_PATH,
+        "required": False,
+        "size_bytes": sum(path.stat().st_size for path in files),
+        "file_count": len(files),
+        "row_count": row_count,
+        "columns": columns,
     }
 
 

@@ -49,7 +49,7 @@
     "tables": {
       "type": "array",
       "minItems": 3,
-      "maxItems": 5,
+      "maxItems": 6,
       "items": { "$ref": "#/$defs/table" }
     },
     "capabilities": {
@@ -69,7 +69,7 @@
         "gene_variants": { "const": true },
         "strategy_evidence": { "type": "boolean" },
         "annotations": { "type": "boolean" },
-        "exact_taxon_support": { "const": false }
+        "exact_taxon_support": { "type": "boolean" }
       }
     }
   },
@@ -104,7 +104,8 @@
             "variants",
             "gene_variants",
             "annotations",
-            "strategy_evidence"
+            "strategy_evidence",
+            "ortholog_support"
           ]
         },
         "relative_path": { "type": "string", "minLength": 1 },

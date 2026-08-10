@@ -21,7 +21,7 @@ from .source_run import inspect_source_run
 
 
 RELEASE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-VARIANT_KEY_PATTERN = r"^([^:]+):([0-9]+):([^>]+)>(.+)$"
+VARIANT_KEY_PATTERN = r"^([^:]+):([0-9]+):([^>]*)>(.*)$"
 GIB = 1024**3
 
 GENE_COLUMNS = (
@@ -81,6 +81,17 @@ STRATEGY_EVIDENCE_COLUMNS = (
     ("alt_support_row_count", "BIGINT"),
     ("alt_support_ortholog_count", "BIGINT"),
     ("site_aligned_ortholog_count", "BIGINT"),
+    ("chromosome", "VARCHAR"),
+    ("tile_id", "BIGINT"),
+)
+ORTHOLOG_SUPPORT_COLUMNS = (
+    ("variant_key", "VARCHAR"),
+    ("gene_id", "VARCHAR"),
+    ("strategy", "VARCHAR"),
+    ("ortholog_gene_id", "VARCHAR"),
+    ("tax_id", "VARCHAR"),
+    ("taxname", "VARCHAR"),
+    ("support_row_count", "BIGINT"),
     ("chromosome", "VARCHAR"),
     ("tile_id", "BIGINT"),
 )
@@ -181,16 +192,24 @@ def _build_release(
     started = time.perf_counter()
 
     connection = duckdb.connect(str(database_path))
+    has_exact_support = source["capabilities"]["exact_taxon_support"] is True
     try:
         _configure_connection(connection, config, spill_dir)
         _load_source_contexts(connection, run_dir, config.tile_size_bp)
         _load_strategy_evidence(connection, run_dir)
+        if has_exact_support:
+            _load_ortholog_support(connection, run_dir)
         _verify_source_contexts(
             connection,
             expected_context_count=expected_context_count,
         )
         _write_genes(connection, run_dir, partial_dir, config)
-        _write_partitioned_tables(connection, partial_dir, config)
+        _write_partitioned_tables(
+            connection,
+            partial_dir,
+            config,
+            has_exact_support=has_exact_support,
+        )
         table_manifests = _verify_release_tables(
             connection,
             partial_dir,
@@ -199,7 +218,11 @@ def _build_release(
             expected_strategy_evidence_count=source["counts"][
                 "strategy_evidence_count"
             ],
+            expected_ortholog_support_count=source["counts"][
+                "variant_ortholog_support_count"
+            ],
             tile_size_bp=config.tile_size_bp,
+            has_exact_support=has_exact_support,
         )
     finally:
         connection.close()
@@ -229,7 +252,7 @@ def _build_release(
             "gene_variants": True,
             "strategy_evidence": True,
             "annotations": True,
-            "exact_taxon_support": False,
+            "exact_taxon_support": has_exact_support,
         },
     }
     _write_json_atomic(partial_dir / "manifest.json", manifest)
@@ -250,6 +273,8 @@ def _configure_connection(
     connection.execute(f"SET memory_limit = '{config.memory_limit_bytes}B'")
     connection.execute(f"SET max_temp_directory_size = '{config.max_temp_bytes}B'")
     connection.execute(f"SET temp_directory = {_sql_literal(spill_dir)}")
+    connection.execute("SET preserve_insertion_order = false")
+    connection.execute("SET enable_progress_bar = false")
 
 
 def _load_source_contexts(
@@ -362,6 +387,35 @@ def _load_strategy_evidence(
     )
 
 
+def _load_ortholog_support(
+    connection: duckdb.DuckDBPyConnection,
+    run_dir: Path,
+) -> None:
+    source = run_dir / "annotation/variant_ortholog_support"
+    files = sorted(source.rglob("*.parquet")) if source.is_dir() else []
+    if not files:
+        raise ReleaseBuildError(f"Source ortholog support dataset not found: {source}")
+    paths = ", ".join(_sql_literal(path) for path in files)
+    connection.execute(
+        f"""
+        CREATE VIEW source_ortholog_support AS
+        SELECT
+            support.variant_key,
+            support.gene_id,
+            support.strategy,
+            support.ortholog_gene_id,
+            support.tax_id,
+            support.taxname,
+            try_cast(support.support_row_count AS BIGINT) AS support_row_count,
+            context.chromosome,
+            context.tile_id
+        FROM read_parquet([{paths}], hive_partitioning = false) AS support
+        LEFT JOIN source_contexts AS context
+          USING (variant_key, gene_id)
+        """
+    )
+
+
 def _verify_source_contexts(
     connection: duckdb.DuckDBPyConnection,
     *,
@@ -378,8 +432,7 @@ def _verify_source_contexts(
                    OR chromosome = ''
                    OR position1 IS NULL
                    OR position1 < 1
-                   OR ref = ''
-                   OR alt = ''
+                   OR (ref = '' AND alt = '')
                    OR tile_id IS NULL
             ),
             count(DISTINCT (variant_key, gene_id))
@@ -445,11 +498,14 @@ def _write_partitioned_tables(
     connection: duckdb.DuckDBPyConnection,
     partial_dir: Path,
     config: BuildConfig,
+    *,
+    has_exact_support: bool,
 ) -> None:
     variants_dir = partial_dir / "variants"
     gene_variants_dir = partial_dir / "gene_variants"
     annotations_dir = partial_dir / "annotations"
     strategy_evidence_dir = partial_dir / "strategy_evidence"
+    ortholog_support_dir = partial_dir / "ortholog_support"
     options = f"""
         FORMAT parquet,
         COMPRESSION zstd,
@@ -474,6 +530,15 @@ def _write_partitioned_tables(
         ) TO {_sql_literal(variants_dir)} ({options})
         """
     )
+    if has_exact_support:
+        connection.execute(
+            f"""
+            COPY (
+                SELECT *
+                FROM source_ortholog_support
+            ) TO {_sql_literal(ortholog_support_dir)} ({options})
+            """
+        )
     connection.execute(
         f"""
         COPY (
@@ -534,13 +599,20 @@ def _verify_release_tables(
     expected_gene_count: int,
     expected_context_count: int,
     expected_strategy_evidence_count: int | None,
+    expected_ortholog_support_count: int | None,
     tile_size_bp: int,
+    has_exact_support: bool,
 ) -> list[dict[str, Any]]:
     genes = _parquet_relation(partial_dir / "genes.parquet")
     variants = _parquet_relation(partial_dir / "variants")
     gene_variants = _parquet_relation(partial_dir / "gene_variants")
     annotations = _parquet_relation(partial_dir / "annotations")
     strategy_evidence = _parquet_relation(partial_dir / "strategy_evidence")
+    ortholog_support = (
+        _parquet_relation(partial_dir / "ortholog_support")
+        if has_exact_support
+        else None
+    )
 
     _require_schema(connection, genes, GENE_COLUMNS, "genes")
     _require_schema(connection, variants, VARIANT_COLUMNS, "variants")
@@ -550,6 +622,13 @@ def _verify_release_tables(
         GENE_VARIANT_COLUMNS,
         "gene_variants",
     )
+    if ortholog_support is not None:
+        _require_schema(
+            connection,
+            ortholog_support,
+            ORTHOLOG_SUPPORT_COLUMNS,
+            "ortholog_support",
+        )
     _require_schema(connection, annotations, ANNOTATION_COLUMNS, "annotations")
     _require_schema(
         connection,
@@ -730,7 +809,70 @@ def _verify_release_tables(
             f"strategy_evidence={orphan_strategy_evidence}"
         )
 
-    return [
+    ortholog_support_count = 0
+    if ortholog_support is not None:
+        if expected_ortholog_support_count is None:
+            raise ReleaseBuildError(
+                "Source manifest does not contain ortholog support row count"
+            )
+        ortholog_support_count, invalid_ortholog_support = connection.execute(
+            f"""
+            SELECT
+                count(*),
+                count(*) FILTER (
+                    WHERE variant_key IS NULL
+                       OR gene_id IS NULL
+                       OR strategy IS NULL
+                       OR strategy = ''
+                       OR ortholog_gene_id IS NULL
+                       OR ortholog_gene_id = ''
+                       OR support_row_count IS NULL
+                       OR support_row_count < 1
+                       OR chromosome IS NULL
+                       OR tile_id IS NULL
+                )
+            FROM {ortholog_support}
+            """
+        ).fetchone()
+        if ortholog_support_count != expected_ortholog_support_count:
+            raise ReleaseBuildError(
+                "Ortholog support count does not match its source manifest: "
+                f"{ortholog_support_count} != {expected_ortholog_support_count}"
+            )
+        if invalid_ortholog_support:
+            raise ReleaseBuildError(
+                "Ortholog support release contains "
+                f"{invalid_ortholog_support} invalid rows"
+            )
+        inconsistent_support = connection.execute(
+            f"""
+            WITH exact AS (
+                SELECT
+                    variant_key,
+                    gene_id,
+                    strategy,
+                    count(*) AS ortholog_count,
+                    sum(support_row_count) AS row_count
+                FROM {ortholog_support}
+                GROUP BY variant_key, gene_id, strategy
+            )
+            SELECT count(*)
+            FROM exact
+            FULL OUTER JOIN {strategy_evidence} AS evidence
+              USING (variant_key, gene_id, strategy)
+            WHERE exact.variant_key IS NULL
+               OR evidence.variant_key IS NULL
+               OR exact.ortholog_count <> evidence.alt_support_ortholog_count
+               OR exact.row_count <> evidence.alt_support_row_count
+            """
+        ).fetchone()[0]
+        if inconsistent_support:
+            raise ReleaseBuildError(
+                "Ortholog support does not reconcile with strategy evidence: "
+                f"{inconsistent_support} strategy rows differ"
+            )
+
+    tables = [
         _table_manifest(
             partial_dir,
             name="genes",
@@ -777,6 +919,24 @@ def _verify_release_tables(
             partitioning=("chromosome", "tile_id"),
         ),
     ]
+    if ortholog_support is not None:
+        tables.append(
+            _table_manifest(
+                partial_dir,
+                name="ortholog_support",
+                relative_path="ortholog_support",
+                row_count=ortholog_support_count,
+                columns=ORTHOLOG_SUPPORT_COLUMNS,
+                primary_key=(
+                    "variant_key",
+                    "gene_id",
+                    "strategy",
+                    "ortholog_gene_id",
+                ),
+                partitioning=("chromosome", "tile_id"),
+            )
+        )
+    return tables
 
 
 def _require_schema(

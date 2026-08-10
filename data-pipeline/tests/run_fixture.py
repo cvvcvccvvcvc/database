@@ -7,6 +7,8 @@ import gzip
 import json
 from pathlib import Path
 
+import duckdb
+
 from gaph_browser_data.source_run import OPTIONAL_TABLES, REQUIRED_TABLES, VEP_TABLE
 
 
@@ -17,7 +19,10 @@ def create_source_run(
     gene_id_offset: int = 0,
     include_optional: bool = True,
     include_vep: bool = True,
+    include_exact_support: bool = True,
     gnomad_failures: int = 0,
+    indel_variant_key: str = "2:200:>A",
+    indel_event_type: str = "ins",
 ) -> Path:
     run = parent / run_name
     _write_json(
@@ -61,6 +66,14 @@ def create_source_run(
             "variant_context_count": 3,
             "event_row_count": 3,
             "variant_strategy_support_count": 3,
+            "variant_ortholog_support_count": 4 if include_exact_support else None,
+            "variant_ortholog_support_file_count": 1 if include_exact_support else None,
+            "variant_ortholog_support_format": (
+                "parquet_dataset" if include_exact_support else None
+            ),
+            "variant_ortholog_support_path": (
+                "variant_ortholog_support" if include_exact_support else None
+            ),
             "failure_count": 0,
             "gnomad_region_failure_count": gnomad_failures,
             "gnomad_dataset": "gnomad_r4",
@@ -142,9 +155,9 @@ def create_source_run(
             "support_ortholog_count": "1",
         },
         {
-            "variant_key": "2:200:T>TA",
+            "variant_key": indel_variant_key,
             "gene_id": "2",
-            "event_type": "ins",
+            "event_type": indel_event_type,
             "ref": "",
             "alt": "A",
             "lookup_status": "ok",
@@ -186,6 +199,8 @@ def create_source_run(
             for row in annotation_rows
         ],
     )
+    if include_exact_support:
+        _write_exact_support(run, annotation_rows)
     if include_optional:
         for spec in OPTIONAL_TABLES:
             _write_tsv(run / spec.relative_path, spec.required_columns)
@@ -212,6 +227,45 @@ def create_source_run(
             },
         )
     return run
+
+
+def _write_exact_support(run: Path, annotation_rows: list[dict[str, str]]) -> None:
+    output_dir = run / "annotation/variant_ortholog_support"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for row in annotation_rows:
+        for index in range(int(row["support_ortholog_count"])):
+            rows.append(
+                (
+                    row["variant_key"],
+                    row["gene_id"],
+                    row["strategies"],
+                    f"{row['gene_id']}0{index + 1}",
+                    str(10090 + index),
+                    "Synthetic species" if index == 0 else "Second species",
+                    (
+                        1
+                        if index
+                        else int(row["support_row_count"])
+                        - int(row["support_ortholog_count"])
+                        + 1
+                    ),
+                )
+            )
+    connection = duckdb.connect()
+    try:
+        connection.execute(
+            "CREATE TABLE support (variant_key VARCHAR, gene_id VARCHAR, "
+            "strategy VARCHAR, ortholog_gene_id VARCHAR, tax_id VARCHAR, "
+            "taxname VARCHAR, support_row_count UBIGINT)"
+        )
+        connection.executemany("INSERT INTO support VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        connection.execute(
+            "COPY support TO ? (FORMAT parquet, COMPRESSION zstd)",
+            [str(output_dir / "part-00000.parquet")],
+        )
+    finally:
+        connection.close()
 
 
 def rewrite_table(

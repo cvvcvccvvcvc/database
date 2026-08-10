@@ -11,7 +11,29 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 
 import { buildApp } from "../src/app.js";
 import { loadRelease } from "../src/release.js";
+import { parseVariantQuery } from "../src/repository.js";
 import { createCumulativeTestRelease, createTestRelease } from "./release-fixture.js";
+
+test("parses variants with an empty indel allele", () => {
+  assert.deepEqual(parseVariantQuery("2:200:>A", 100), {
+    chromosome: "2",
+    position1: 200,
+    ref: "",
+    alt: "A",
+    tileId: 1,
+  });
+  assert.deepEqual(parseVariantQuery("2:200:T>", 100), {
+    chromosome: "2",
+    position1: 200,
+    ref: "T",
+    alt: "",
+    tileId: 1,
+  });
+  assert.throws(
+    () => parseVariantQuery("2:200:>", 100),
+    /must contain REF or ALT/,
+  );
+});
 
 test("serves a cumulative release without changing the API", async (context) => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "gaph-api-cumulative-"));
@@ -44,6 +66,14 @@ test("serves a cumulative release without changing the API", async (context) => 
   });
   assert.equal(variant.statusCode, 200, variant.body);
   assert.equal(variant.json().variants[0].variantKey, "17:43050000:A>G");
+
+  const support = await app.inject({
+    method: "GET",
+    url: `/api/v1/variants/${encodeURIComponent("17:43050000:A>G")}` +
+      "/ortholog-support?limit=10&offset=0",
+  });
+  assert.equal(support.statusCode, 200, support.body);
+  assert.equal(support.json().pagination.total, 2);
 });
 
 test("serves the first release, gene, and variant API slice", async (context) => {
@@ -73,6 +103,17 @@ test("serves the first release, gene, and variant API slice", async (context) =>
   assertContract("exploreResponse", explorePayload);
   assert.equal(explorePayload.genes[0].geneId, "672");
   assert.equal(explorePayload.variants[0].variantKey, "17:43050000:A>G");
+
+  const emptyAltResponse = await app.inject({
+    method: "GET",
+    url: `/api/v1/variants/${encodeURIComponent("6:167830000:C>")}`,
+  });
+  assert.equal(emptyAltResponse.statusCode, 200, emptyAltResponse.body);
+  const emptyAltPayload = emptyAltResponse.json();
+  assertContract("variantDetailResponse", emptyAltPayload);
+  assert.equal(emptyAltPayload.variant.ref, "C");
+  assert.equal(emptyAltPayload.variant.alt, "");
+  assert.equal(emptyAltPayload.variant.eventType, "del");
 
   const searchResponse = await app.inject({
     method: "GET",
@@ -151,6 +192,19 @@ test("serves the first release, gene, and variant API slice", async (context) =>
   assertContract("variantEvidenceResponse", variantEvidencePayload);
   assert.equal(variantEvidencePayload.items[0].geneId, "672");
   assert.equal(variantEvidencePayload.items[0].annotation.gnomadAf, 0.00025);
+
+  const orthologSupportResponse = await app.inject({
+    method: "GET",
+    url: `/api/v1/variants/${encodeURIComponent("17:43050000:A>G")}` +
+      "/ortholog-support?geneId=672&strategy=minimap2_asm20&limit=1&offset=0",
+  });
+  assert.equal(orthologSupportResponse.statusCode, 200, orthologSupportResponse.body);
+  const orthologSupportPayload = orthologSupportResponse.json();
+  assertContract("variantOrthologSupportResponse", orthologSupportPayload);
+  assert.equal(orthologSupportPayload.pagination.total, 2);
+  assert.equal(orthologSupportPayload.items.length, 1);
+  assert.equal(orthologSupportPayload.items[0].taxname, "Mus musculus");
+  assert.equal(orthologSupportPayload.items[0].supportRowCount, 2);
 });
 
 test("returns stable client errors", async (context) => {

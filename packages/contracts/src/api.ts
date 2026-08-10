@@ -57,6 +57,16 @@ export interface StrategyEvidence {
   siteAlignedOrthologCount: number | null;
 }
 
+export interface OrthologSupport {
+  variantKey: string;
+  geneId: string;
+  strategy: string;
+  orthologGeneId: string;
+  taxId: string | null;
+  taxname: string | null;
+  supportRowCount: number;
+}
+
 export interface VariantAnnotation {
   lookupStatus: string;
   supportRowCount: number;
@@ -85,6 +95,15 @@ export interface GeneEvidenceResponse {
 
 export interface VariantEvidenceResponse {
   items: VariantContextEvidence[];
+}
+
+export interface VariantOrthologSupportResponse {
+  items: OrthologSupport[];
+  pagination: {
+    total: number;
+    limit: number;
+    offset: number;
+  };
 }
 
 export interface GeneSearchResponse {

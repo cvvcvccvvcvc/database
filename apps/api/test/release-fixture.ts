@@ -12,10 +12,12 @@ export async function createTestRelease(parent: string): Promise<string> {
   const geneVariants = path.join(release, "gene_variants");
   const annotations = path.join(release, "annotations");
   const strategyEvidence = path.join(release, "strategy_evidence");
+  const orthologSupport = path.join(release, "ortholog_support");
   await mkdir(variants, { recursive: true });
   await mkdir(geneVariants, { recursive: true });
   await mkdir(annotations, { recursive: true });
   await mkdir(strategyEvidence, { recursive: true });
+  await mkdir(orthologSupport, { recursive: true });
 
   const instance = await DuckDBInstance.create(":memory:");
   const connection = await instance.connect();
@@ -61,12 +63,12 @@ export async function createTestRelease(parent: string): Promise<string> {
       33,
       `
         SELECT
-          '6:167830000:C>T'::VARCHAR AS variant_key,
+          '6:167830000:C>'::VARCHAR AS variant_key,
           '6'::VARCHAR AS chromosome,
           167830000::BIGINT AS position1,
           'C'::VARCHAR AS ref,
-          'T'::VARCHAR AS alt,
-          'snv'::VARCHAR AS event_type,
+          ''::VARCHAR AS alt,
+          'del'::VARCHAR AS event_type,
           33::BIGINT AS tile_id
       `,
     );
@@ -95,7 +97,7 @@ export async function createTestRelease(parent: string): Promise<string> {
       annotations,
       "6",
       33,
-      annotationQuery("6:167830000:C>T", "4301", "6", 33, false),
+      annotationQuery("6:167830000:C>", "4301", "6", 33, false),
     );
     await writePartition(
       connection,
@@ -109,7 +111,21 @@ export async function createTestRelease(parent: string): Promise<string> {
       strategyEvidence,
       "6",
       33,
-      strategyQuery("6:167830000:C>T", "4301", "6", 33),
+      strategyQuery("6:167830000:C>", "4301", "6", 33),
+    );
+    await writePartition(
+      connection,
+      orthologSupport,
+      "17",
+      8,
+      orthologSupportQuery("17:43050000:A>G", "672", "17", 8),
+    );
+    await writePartition(
+      connection,
+      orthologSupport,
+      "6",
+      33,
+      orthologSupportQuery("6:167830000:C>", "4301", "6", 33),
     );
     await writePartition(
       connection,
@@ -118,7 +134,7 @@ export async function createTestRelease(parent: string): Promise<string> {
       33,
       `
         SELECT
-          '6:167830000:C>T'::VARCHAR AS variant_key,
+          '6:167830000:C>'::VARCHAR AS variant_key,
           '4301'::VARCHAR AS gene_id,
           '6'::VARCHAR AS chromosome,
           33::BIGINT AS tile_id
@@ -137,6 +153,13 @@ export async function createTestRelease(parent: string): Promise<string> {
       "gene_variants",
       "gene_variants",
       2,
+      2,
+    ),
+    await releaseTable(
+      release,
+      "ortholog_support",
+      "ortholog_support",
+      4,
       2,
     ),
     await releaseTable(release, "annotations", "annotations", 2, 2),
@@ -164,7 +187,13 @@ export async function createCumulativeTestRelease(parent: string): Promise<strin
   const genes = path.join(release, "genes.parquet");
   const partitions = path.join(release, "partitions.parquet");
   const rows: Array<[string, string, number, string, string]> = [];
-  for (const table of ["variants", "gene_variants", "annotations", "strategy_evidence"]) {
+  for (const table of [
+    "variants",
+    "gene_variants",
+    "annotations",
+    "strategy_evidence",
+    "ortholog_support",
+  ]) {
     for (const [chromosome, tileId] of [["17", 8], ["6", 33]] as const) {
       rows.push([
         table,
@@ -252,7 +281,7 @@ export async function createCumulativeTestRelease(parent: string): Promise<strin
       gene_variants: true,
       annotations: true,
       strategy_evidence: true,
-      exact_taxon_support: false,
+      exact_taxon_support: true,
     },
   };
   await writeFile(path.join(release, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -359,6 +388,7 @@ function releaseManifest(tables: Array<Record<string, unknown>>): object {
         variant_context_count: 2,
         event_row_count: 2,
         strategy_evidence_count: 2,
+        variant_ortholog_support_count: 4,
       },
       quality: {
         fetch_failure_count: 0,
@@ -388,7 +418,7 @@ function releaseManifest(tables: Array<Record<string, unknown>>): object {
         bulk_vep: false,
         ortholog_evidence_summary: false,
         taxonomy_summary: false,
-        exact_taxon_support: false,
+        exact_taxon_support: true,
       },
       tables: Array.from({ length: 9 }, (_, index) => ({
         name: `source_${index}`,
@@ -417,7 +447,7 @@ function releaseManifest(tables: Array<Record<string, unknown>>): object {
       gene_variants: true,
       strategy_evidence: true,
       annotations: true,
-      exact_taxon_support: false,
+      exact_taxon_support: true,
     },
   };
 }
@@ -466,6 +496,32 @@ function strategyQuery(
       5::BIGINT AS site_aligned_ortholog_count,
       ${sqlString(chromosome)}::VARCHAR AS chromosome,
       ${tileId}::BIGINT AS tile_id
+  `;
+}
+
+function orthologSupportQuery(
+  variantKey: string,
+  geneId: string,
+  chromosome: string,
+  tileId: number,
+): string {
+  return `
+    SELECT *
+    FROM (VALUES
+      (
+        ${sqlString(variantKey)}, ${sqlString(geneId)}, 'minimap2_asm20',
+        '101', '10090', 'Mus musculus', 2::BIGINT,
+        ${sqlString(chromosome)}, ${tileId}::BIGINT
+      ),
+      (
+        ${sqlString(variantKey)}, ${sqlString(geneId)}, 'minimap2_asm20',
+        '102', '10116', 'Rattus norvegicus', 1::BIGINT,
+        ${sqlString(chromosome)}, ${tileId}::BIGINT
+      )
+    ) AS support(
+      variant_key, gene_id, strategy, ortholog_gene_id, tax_id, taxname,
+      support_row_count, chromosome, tile_id
+    )
   `;
 }
 

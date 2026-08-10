@@ -15,7 +15,11 @@ import type { ReleaseSummary } from "@gaph-browser/contracts/api";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
 const REQUIRED_TABLES = ["genes", "variants", "gene_variants"] as const;
-const OPTIONAL_TABLES = ["annotations", "strategy_evidence"] as const;
+const OPTIONAL_TABLES = [
+  "annotations",
+  "strategy_evidence",
+  "ortholog_support",
+] as const;
 type ReleaseTableName =
   | (typeof REQUIRED_TABLES)[number]
   | (typeof OPTIONAL_TABLES)[number];
@@ -181,8 +185,9 @@ export async function loadRelease(releaseDirectory: string): Promise<LoadedRelea
     }
   }
 
-  validateCapability(manifest, files, "annotations");
-  validateCapability(manifest, files, "strategy_evidence");
+  validateCapability(manifest, files, "annotations", "annotations");
+  validateCapability(manifest, files, "strategy_evidence", "strategy_evidence");
+  validateCapability(manifest, files, "ortholog_support", "exact_taxon_support");
 
   return {
     kind: "legacy",
@@ -266,13 +271,14 @@ async function validateCatalog(
 function validateCapability(
   manifest: ReleaseManifest,
   files: Partial<Record<ReleaseTableName, string[]>>,
-  name: (typeof OPTIONAL_TABLES)[number],
+  table: (typeof OPTIONAL_TABLES)[number],
+  capability: string,
 ): void {
-  const advertised = manifest.capabilities[name] === true;
-  const available = files[name] !== undefined;
+  const advertised = manifest.capabilities[capability] === true;
+  const available = files[table] !== undefined;
   if (advertised !== available) {
     throw new ReleaseConfigurationError(
-      `Release capability does not match table availability: ${name}`,
+      `Release capability does not match table availability: ${table}`,
     );
   }
 }

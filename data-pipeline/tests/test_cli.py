@@ -80,6 +80,7 @@ class CliTests(unittest.TestCase):
                     "gene_variants",
                     "annotations",
                     "strategy_evidence",
+                    "ortholog_support",
                 },
             )
 

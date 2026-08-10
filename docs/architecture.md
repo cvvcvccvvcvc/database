@@ -51,6 +51,8 @@ rejects paths outside the database root, and builds compact in-memory routing
 indexes. Gene queries open only the owning shard and relevant genomic tiles;
 variant queries open only the relevant tile across shards. Large data files are
 not scanned during startup. Full data checksums remain an explicit audit.
+Exact ortholog support is served through a separate paginated variant endpoint
+so ordinary evidence queries never materialize an unbounded supporter list.
 
 ### Web
 

@@ -7,6 +7,7 @@ Expected local layout:
 ```text
 data/
   source-runs/<run-id>/   # restored, immutable GAPH run
+  shards/<run-id>/        # immutable serving data derived from one run
   releases/<release-id>/  # generated immutable browser release
   runtime/                # rebuildable local catalogs and indexes
 ```

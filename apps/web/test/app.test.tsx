@@ -7,6 +7,7 @@ import type {
   SearchResponse,
   VariantDetailResponse,
   VariantEvidenceResponse,
+  VariantOrthologSupportResponse,
 } from "@gaph-browser/contracts/api";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -134,6 +135,8 @@ describe("GAPH Browser", () => {
     }
     expect(screen.getByText("Hereditary breast cancer")).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "5" })).toBeInTheDocument();
+    expect(screen.getByText("Mus musculus")).toBeInTheDocument();
+    expect(screen.getByText("Rattus norvegicus")).toBeInTheDocument();
   });
 
   it("searches a normalized variant from the global search", async () => {
@@ -200,6 +203,29 @@ function mockApi(): void {
   };
   const geneEvidence: GeneEvidenceResponse = { items: [evidence] };
   const variantEvidence: VariantEvidenceResponse = { items: [evidence] };
+  const orthologSupport: VariantOrthologSupportResponse = {
+    items: [
+      {
+        variantKey: variant.variantKey,
+        geneId: gene.geneId,
+        strategy: "minimap2_asm20",
+        orthologGeneId: "101",
+        taxId: "10090",
+        taxname: "Mus musculus",
+        supportRowCount: 2,
+      },
+      {
+        variantKey: variant.variantKey,
+        geneId: gene.geneId,
+        strategy: "minimap2_asm20",
+        orthologGeneId: "102",
+        taxId: "10116",
+        taxname: "Rattus norvegicus",
+        supportRowCount: 1,
+      },
+    ],
+    pagination: { total: 2, limit: 100, offset: 0 },
+  };
 
   vi.stubGlobal(
     "fetch",
@@ -213,6 +239,9 @@ function mockApi(): void {
       if (path.includes("/genes/672/evidence")) return jsonResponse(geneEvidence);
       if (path.includes("/variants/") && path.endsWith("/evidence")) {
         return jsonResponse(variantEvidence);
+      }
+      if (path.includes("/variants/") && path.includes("/ortholog-support?")) {
+        return jsonResponse(orthologSupport);
       }
       if (path.startsWith("/api/v1/genes/672")) return jsonResponse(geneDetail);
       if (path.startsWith("/api/v1/variants/")) return jsonResponse(variantDetail);
